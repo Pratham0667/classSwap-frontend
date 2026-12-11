@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Clock3,
   GraduationCap,
-  RefreshCw,
   TrendingUp,
   Users,
   XCircle,
@@ -16,14 +15,6 @@ import {
 import PageHeader from "../../components/layout/PageHeader.jsx";
 import LoadingState from "../../components/common/LoadingState.jsx";
 import EmptyState from "../../components/common/EmptyState.jsx";
-import {
-  getDeanDashboard,
-  getDeanAlerts,
-  getDeanReports,
-  getDeanSubstitutionActivity,
-  getDepartments,
-} from "../../services/deanService.js";
-import { getTimetable } from "../../services/timetableService.js";
 
 const toArray = (value) => (Array.isArray(value) ? value : []);
 
@@ -46,66 +37,13 @@ export default function DeanDashboardPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [view, setView] = useState("day");
-  const [dashboard, setDashboard] = useState(null);
-  const [departments, setDepartments] = useState([]);
-  const [timetable, setTimetable] = useState([]);
-  const [activity, setActivity] = useState(null);
-  const [alerts, setAlerts] = useState([]);
-  const [reports, setReports] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const filters = {
-      department_id: departmentId,
-      date,
-      start_date: startDate,
-      end_date: endDate,
-      view,
-    };
-
-    const results = await Promise.allSettled([
-      getDepartments(),
-      getDeanDashboard(filters),
-      getTimetable(`?${new URLSearchParams(
-        Object.fromEntries(Object.entries({ department_id: departmentId, date, view }).filter(([, value]) => value)),
-      ).toString()}`),
-      getDeanSubstitutionActivity(filters),
-      getDeanAlerts(filters),
-      getDeanReports(filters),
-    ]);
-
-    const [departmentResult, dashboardResult, timetableResult, activityResult, alertResult, reportResult] = results;
-    const failures = results.filter((result) => result.status === "rejected");
-    if (failures.length === results.length) {
-      setError(failures[0].reason?.message || "College dashboard data could not be loaded.");
-    } else if (failures.length) {
-      setError("Some dashboard sections could not be loaded. Available backend data is shown below.");
-    }
-
-    if (departmentResult.status === "fulfilled") {
-      setDepartments(toArray(departmentResult.value));
-    } else if (dashboardResult.status === "fulfilled") {
-      setDepartments(toArray(dashboardResult.value.departments));
-    }
-    if (dashboardResult.status === "fulfilled") setDashboard(dashboardResult.value);
-    if (timetableResult.status === "fulfilled") {
-      const body = timetableResult.value;
-      setTimetable(toArray(body.entries ?? body.timetable ?? body.data ?? body));
-    }
-    if (activityResult.status === "fulfilled") setActivity(activityResult.value);
-    if (alertResult.status === "fulfilled") {
-      setAlerts(toArray(alertResult.value.alerts ?? alertResult.value.data ?? alertResult.value));
-    }
-    if (reportResult.status === "fulfilled") setReports(reportResult.value);
-    setLoading(false);
-  }, [departmentId, date, startDate, endDate, view]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const dashboard = null;
+  const departments = [];
+  const timetable = [];
+  const activity = null;
+  const alerts = [];
+  const reports = null;
+  const loading = false;
 
   const departmentRows = useMemo(() => {
     if (departments.length) {
@@ -190,11 +128,6 @@ export default function DeanDashboardPage() {
         <PageHeader
           title="Dean Dashboard"
           description="College-wide timetable and substitution overview"
-          action={
-            <button type="button" onClick={loadData} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50">
-              <RefreshCw size={16} /> Refresh
-            </button>
-          }
         />
 
         <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
@@ -223,15 +156,7 @@ export default function DeanDashboardPage() {
           </label>
         </div>
 
-        {error && (
-          <div role="alert" className="mb-6 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
-            <AlertTriangle className="mt-0.5 shrink-0" size={18} />
-            <div><strong>Data availability</strong><p className="mt-1">{error}</p></div>
-          </div>
-        )}
-
-        {loading ? <LoadingState label="Loading college overview..." /> : (
-          <>
+        <>
             <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6" aria-label="College overview">
               {cards.map(({ label, value, suffix = "", icon: _Icon, tone, to }) => (
                 <button key={label} type="button" onClick={() => navigate(to)} className="group rounded-xl border border-slate-200 bg-white p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-blue-200 hover:shadow-md">
@@ -275,7 +200,7 @@ export default function DeanDashboardPage() {
                       </tbody>
                     </table>
                   </div>
-                ) : <div className="p-5"><EmptyState title="No department data" description="The backend returned no department summary." /></div>}
+                ) : <div className="p-5"><EmptyState title="No department data" description="Department summary data is not included in this frontend preview." /></div>}
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
@@ -416,8 +341,7 @@ export default function DeanDashboardPage() {
                 ) : <div className="mt-4"><EmptyState title="No report data" description="The analytics endpoint returned no records." /></div>}
               </div>
             </section>
-          </>
-        )}
+        </>
       </div>
     </div>
   );

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Bell,
@@ -8,20 +8,16 @@ import {
   ChevronRight,
   Clock3,
   MapPin,
-  RefreshCw,
   UserRound,
 } from "lucide-react";
 import PageHeader from "../../components/layout/PageHeader.jsx";
-import AlertBanner from "../../components/common/AlertBanner.jsx";
 import EmptyState from "../../components/common/EmptyState.jsx";
 import LoadingState from "../../components/common/LoadingState.jsx";
 import StatusBadge from "../../components/common/StatusBadge.jsx";
 import MetricCard from "../../components/dashboard/MetricCard.jsx";
 import TimetableView from "../../components/timetable/TimetableView.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
-import { getNotifications, markNotificationRead } from "../../services/notificationService.js";
-import { getStudentDashboard, getStudentTimetable, getStudentTimetableChanges } from "../../services/studentService.js";
-import { extractList, firstDateValue, formatTimeRange, isApprovedAdjustment, metricValue } from "../../utils/dataHelpers.js";
+import { firstDateValue, formatTimeRange, isApprovedAdjustment, metricValue } from "../../utils/dataHelpers.js";
 
 function isVisibleToStudent(entry) {
   const status = String(entry?.adjustment_status ?? entry?.status ?? "").toLowerCase();
@@ -41,48 +37,11 @@ export default function StudentDashboardPage() {
 
   const [date, setDate] = useState(today);
   const [view, setView] = useState("day");
-  const [dashboard, setDashboard] = useState(null);
-  const [timetable, setTimetable] = useState([]);
-  const [changes, setChanges] = useState([]);
-  const [notifications, setNotifications] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const results = await Promise.allSettled([
-      getStudentDashboard({ date }),
-      getStudentTimetable({ date, view }),
-      getStudentTimetableChanges({ date }),
-      getNotifications({ limit: 6 }),
-    ]);
-
-    const [dashRes, ttRes, changesRes, notifRes] = results;
-    const failures = results.filter((result) => result.status === "rejected");
-
-    if (failures.length === results.length) {
-      setError(failures[0].reason?.message || "Student dashboard data could not be loaded.");
-    } else if (failures.length) {
-      setError("Some timetable or notification sections could not be loaded. Available backend data is shown below.");
-    }
-
-    if (dashRes.status === "fulfilled") setDashboard(dashRes.value);
-    if (ttRes.status === "fulfilled") {
-      setTimetable(extractList(ttRes.value, ["entries", "timetable", "classes", "data"]));
-    }
-    if (changesRes.status === "fulfilled") {
-      setChanges(extractList(changesRes.value, ["changes", "adjustments", "entries", "data"]));
-    }
-    if (notifRes.status === "fulfilled") {
-      setNotifications(extractList(notifRes.value, ["notifications", "items", "data"]));
-    }
-    setLoading(false);
-  }, [date, view]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
+  const dashboard = null;
+  const timetable = [];
+  const changes = [];
+  const notifications = [];
+  const loading = false;
 
   const approvedTimetable = useMemo(
     () => timetable.filter((entry) => isVisibleToStudent(entry)),
@@ -94,15 +53,7 @@ export default function StudentDashboardPage() {
     [changes],
   );
 
-  async function handleNotificationClick(item) {
-    const id = item.id ?? item.notification_id;
-    if (id && !item.is_read && !item.read) {
-      try {
-        await markNotificationRead(id);
-      } catch {
-        // Proceed to timetable view even if marking read fails.
-      }
-    }
+  function handleNotificationClick(item) {
     navigate(studentNotificationRoute(item));
   }
 
@@ -178,18 +129,9 @@ export default function StudentDashboardPage() {
               >
                 <CalendarCheck2 size={16} aria-hidden="true" /> Date Changes
               </button>
-              <button
-                type="button"
-                onClick={loadData}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-              >
-                <RefreshCw size={16} aria-hidden="true" /> Refresh
-              </button>
             </div>
           }
         />
-
-        {error && <AlertBanner variant="warning" title="Data availability" message={error} className="mb-6" />}
 
         {loading ? (
           <LoadingState label="Loading your timetable overview..." />

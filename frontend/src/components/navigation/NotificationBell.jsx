@@ -1,15 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bell, ChevronRight } from "lucide-react";
 import { useAuth } from "../../context/AuthContext.jsx";
-import { getNotifications, markNotificationRead } from "../../services/notificationService.js";
-import { extractList, firstDateValue } from "../../utils/dataHelpers.js";
+import { firstDateValue } from "../../utils/dataHelpers.js";
 
 function targetForNotification(item, role) {
   if (item?.link) return item.link;
   const type = String(item?.type ?? item?.category ?? "").toLowerCase();
   const date = firstDateValue(item);
-  if (role === "student") return date ? `/student/changes?date=${encodeURIComponent(date)}` : "/student/changes";
   if (role === "faculty") {
     if (type.includes("request") || type.includes("substitution")) return "/inbox";
     if (type.includes("comp")) return "/faculty/compensation";
@@ -22,29 +20,12 @@ function targetForNotification(item, role) {
 }
 
 export default function NotificationBell() {
-  const { user, isAuthenticated } = useAuth();
+  const { user } = useAuth();
   const navigate = useNavigate();
   const containerRef = useRef(null);
 
   const [open, setOpen] = useState(false);
-  const [items, setItems] = useState([]);
-  const [loaded, setLoaded] = useState(false);
-
-  const fetchLatest = useCallback(async () => {
-    if (!isAuthenticated) return;
-    try {
-      const data = await getNotifications({ limit: 5 });
-      setItems(extractList(data, ["notifications", "items", "data"]));
-    } catch {
-      setItems([]);
-    } finally {
-      setLoaded(true);
-    }
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    fetchLatest();
-  }, [fetchLatest]);
+  const items = [];
 
   useEffect(() => {
     if (!open) return undefined;
@@ -66,20 +47,7 @@ export default function NotificationBell() {
 
   const unreadCount = items.filter((item) => item.is_read === false || item.read === false).length;
 
-  async function handleItemClick(item) {
-    const id = item.id ?? item.notification_id;
-    if (id && (item.is_read === false || item.read === false)) {
-      try {
-        await markNotificationRead(id);
-        setItems((prev) =>
-          prev.map((entry) =>
-            (entry.id ?? entry.notification_id) === id ? { ...entry, is_read: true, read: true } : entry,
-          ),
-        );
-      } catch {
-        // Ignore read receipt error during navigation.
-      }
-    }
+  function handleItemClick(item) {
     setOpen(false);
     navigate(targetForNotification(item, user?.role));
   }
@@ -89,9 +57,7 @@ export default function NotificationBell() {
       <button
         type="button"
         onClick={() => {
-          const next = !open;
-          setOpen(next);
-          if (next) fetchLatest();
+          setOpen((previous) => !previous);
         }}
         aria-label={`Notifications${unreadCount ? ` (${unreadCount} unread)` : ""}`}
         aria-expanded={open}
@@ -148,7 +114,7 @@ export default function NotificationBell() {
             </div>
           ) : (
             <div className="px-4 py-6 text-center text-xs text-slate-500">
-              {loaded ? "No notifications returned by backend." : "Loading notifications..."}
+              No notifications in this preview.
             </div>
           )}
         </div>

@@ -7,6 +7,7 @@ import LoadingState from "../../components/common/LoadingState.jsx";
 import StatusBadge from "../../components/common/StatusBadge.jsx";
 import MetricCard from "../../components/dashboard/MetricCard.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
+import { useAbsenceRequests } from "../../context/useAbsenceRequests.js";
 import { getDeanReports } from "../../services/deanService.js";
 import { getAuthorizedDepartments } from "../../services/departmentService.js";
 import {
@@ -16,11 +17,16 @@ import {
   getWorkloadReport,
 } from "../../services/reportsService.js";
 import { extractList, firstDateValue, metricValue } from "../../utils/dataHelpers.js";
+import { DEMO_FACULTY, DEMO_ROOMS, TIMETABLE_DEMO_CLASSES } from "../../constants/timetableDemoData.js";
 
 export default function ReportsPage() {
   const { user, selectedDepartment } = useAuth();
+  const { requests: absenceRequests } = useAbsenceRequests();
   const isDean = user?.role === "dean";
   const isFaculty = user?.role === "faculty";
+  const isHod = user?.role === "hod";
+  const hodDepartmentId = selectedDepartment?.id ?? selectedDepartment?.department_id ?? user?.departmentId ?? user?.department_id ?? "";
+  const hodDepartmentName = selectedDepartment?.name ?? selectedDepartment?.department_name ?? user?.department_name ?? "Department";
 
   const [departmentId, setDepartmentId] = useState(
     selectedDepartment?.id ?? selectedDepartment?.department_id ?? "",
@@ -38,6 +44,70 @@ export default function ReportsPage() {
   const loadReports = useCallback(async () => {
     setLoading(true);
     setError("");
+
+    if (isHod) {
+      const scopedRequests = absenceRequests.filter((request) => {
+        if (request.departmentId !== hodDepartmentId) return false;
+        if (startDate && request.date < startDate) return false;
+        if (endDate && request.date > endDate) return false;
+        return true;
+      });
+      const departmentFaculty = DEMO_FACULTY.filter(
+        (faculty) => faculty.departmentId === hodDepartmentId && faculty.role.toLowerCase() === "faculty",
+      );
+      const approvedCount = scopedRequests.filter((request) => request.status === "Approved").length;
+      const declinedCount = scopedRequests.filter((request) => request.status === "Rejected").length;
+      const pendingCount = scopedRequests.filter((request) => request.status === "Pending" || request.status === "Under Review").length;
+      const scopedClasses = TIMETABLE_DEMO_CLASSES.filter((entry) => entry.departmentId === hodDepartmentId);
+
+      setSummary({
+        faculty_absences: scopedRequests.length,
+        approved_adjustments: approvedCount,
+        compensated_hours: 0,
+        pending_compensation_hours: 0,
+        outstanding_missed_classes: 0,
+        rejected_requests: declinedCount,
+        accepted_requests: approvedCount,
+        declined_requests: declinedCount,
+        pending_requests: pendingCount,
+        department_absences: [{ id: hodDepartmentId, name: hodDepartmentName, absences: scopedRequests.length }],
+        export_supported: false,
+      });
+      setWorkload(departmentFaculty.map((faculty) => {
+        const assignedMinutes = scopedClasses
+          .filter((entry) => entry.facultyId === faculty.id)
+          .reduce((total, entry) => {
+            const [startHour, startMinute] = entry.startTime.split(":").map(Number);
+            const [endHour, endMinute] = entry.endTime.split(":").map(Number);
+            return total + (endHour * 60 + endMinute) - (startHour * 60 + startMinute);
+          }, 0);
+        return {
+          id: faculty.id,
+          faculty_name: faculty.name,
+          department_name: hodDepartmentName,
+          assigned_hours: Number((assignedMinutes / 60).toFixed(1)),
+          substitution_hours: 0,
+          missed_hours: 0,
+          pending_compensation_hours: 0,
+          compensated_hours: 0,
+        };
+      }));
+      setAdjustments([]);
+      setRooms(DEMO_ROOMS.filter((room) => room.departmentId === hodDepartmentId).map((room) => {
+        const scheduledPeriods = scopedClasses.filter((entry) => entry.roomId === room.id).length;
+        return {
+          id: room.id,
+          name: room.name,
+          classroom: room.name,
+          building: room.building,
+          scheduled_periods: scheduledPeriods,
+        };
+      }));
+      setDepartments([]);
+      setLoading(false);
+      return;
+    }
+
     const params = {
       department_id: !isFaculty && departmentId ? departmentId : undefined,
       start_date: startDate || undefined,
@@ -74,7 +144,7 @@ export default function ReportsPage() {
     }
 
     setLoading(false);
-  }, [departmentId, endDate, isDean, isFaculty, startDate]);
+  }, [absenceRequests, departmentId, endDate, hodDepartmentId, hodDepartmentName, isDean, isFaculty, isHod, startDate]);
 
   useEffect(() => {
     loadReports();
@@ -174,7 +244,7 @@ export default function ReportsPage() {
         />
 
         <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
-          {!isFaculty && (
+          {!isFaculty && !isHod && (
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
               Department
               <select
@@ -269,7 +339,9 @@ export default function ReportsPage() {
 
               <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <h2 className="font-semibold text-slate-900">Department-Wise Absences</h2>
-                <p className="mt-1 text-xs text-slate-500">Based on backend report totals</p>
+                <p className="mt-1 text-xs text-slate-500">
+                  {isHod ? "Based on local absence request data" : "Based on report totals"}
+                </p>
                 {deptAbsences.length ? (
                   <div className="mt-5 space-y-4">
                     {deptAbsences.map((item, idx) => {
@@ -334,7 +406,7 @@ export default function ReportsPage() {
                 </div>
               ) : (
                 <div className="p-5">
-                  <EmptyState title="No workload report data" description="No faculty workload records were returned." />
+                  <EmptyState title="No workload report data" description="No faculty workload records are available for this report." />
                 </div>
               )}
             </section>
@@ -408,7 +480,7 @@ export default function ReportsPage() {
                   </div>
                 ) : (
                   <div className="p-5">
-                    <EmptyState title="No room utilisation data" description="Room utilisation metrics will appear when returned by the backend." />
+                    <EmptyState title="No room utilisation data" description="No room utilisation records are available for this report." />
                   </div>
                 )}
               </div>

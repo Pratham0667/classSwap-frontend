@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -11,29 +11,16 @@ import {
   FileWarning,
   GraduationCap,
   Inbox,
-  RefreshCw,
 } from "lucide-react";
 import PageHeader from "../../components/layout/PageHeader.jsx";
+import AlertBanner from "../../components/common/AlertBanner.jsx";
 import LoadingState from "../../components/common/LoadingState.jsx";
 import EmptyState from "../../components/common/EmptyState.jsx";
-import AlertBanner from "../../components/common/AlertBanner.jsx";
 import StatusBadge from "../../components/common/StatusBadge.jsx";
 import ConfirmModal from "../../components/common/ConfirmModal.jsx";
 import MetricCard from "../../components/dashboard/MetricCard.jsx";
 import TimetableView from "../../components/timetable/TimetableView.jsx";
-import {
-  getFacultyCompensation,
-  getFacultyDashboard,
-  getFacultyMissedHours,
-  getFacultyTimetable,
-} from "../../services/facultyService.js";
-import {
-  acceptSubstitutionRequest,
-  declineSubstitutionRequest,
-  getSubstitutionRequests,
-} from "../../services/requestService.js";
-import { getNotifications, markNotificationRead } from "../../services/notificationService.js";
-import { extractList, firstDateValue, formatTimeRange, metricValue } from "../../utils/dataHelpers.js";
+import { firstDateValue, formatTimeRange, metricValue } from "../../utils/dataHelpers.js";
 
 function notificationRoute(item) {
   if (item?.link) return item.link;
@@ -54,101 +41,48 @@ export default function FacultyDashboardPage() {
 
   const [date, setDate] = useState(today);
   const [view, setView] = useState("day");
-  const [dashboard, setDashboard] = useState(null);
-  const [timetable, setTimetable] = useState([]);
+  const dashboard = null;
+  const timetable = [];
   const [requests, setRequests] = useState([]);
   const [notifications, setNotifications] = useState([]);
-  const [missedHours, setMissedHours] = useState(null);
-  const [compensation, setCompensation] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const missedHours = null;
+  const compensation = null;
+  const loading = false;
   const [actionFeedback, setActionFeedback] = useState(null);
   const [modalState, setModalState] = useState({ open: false, mode: null, request: null });
-  const [submittingAction, setSubmittingAction] = useState(false);
+  const submittingAction = false;
   const [modalError, setModalError] = useState("");
 
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const results = await Promise.allSettled([
-      getFacultyDashboard({ date }),
-      getFacultyTimetable({ date, view }),
-      getSubstitutionRequests({ status: "pending" }),
-      getNotifications({ limit: 6 }),
-      getFacultyMissedHours(),
-      getFacultyCompensation(),
-    ]);
-
-    const [dashRes, ttRes, reqRes, notifRes, missedRes, compRes] = results;
-    const failures = results.filter((result) => result.status === "rejected");
-
-    if (failures.length === results.length) {
-      setError(failures[0].reason?.message || "Faculty dashboard data could not be loaded.");
-    } else if (failures.length) {
-      setError("Some dashboard sections could not be loaded. Available backend data is shown below.");
-    }
-
-    if (dashRes.status === "fulfilled") setDashboard(dashRes.value);
-    if (ttRes.status === "fulfilled") {
-      setTimetable(extractList(ttRes.value, ["entries", "timetable", "classes", "data"]));
-    }
-    if (reqRes.status === "fulfilled") {
-      setRequests(extractList(reqRes.value, ["requests", "items", "data"]));
-    }
-    if (notifRes.status === "fulfilled") {
-      setNotifications(extractList(notifRes.value, ["notifications", "items", "data"]));
-    }
-    if (missedRes.status === "fulfilled") setMissedHours(missedRes.value);
-    if (compRes.status === "fulfilled") setCompensation(compRes.value);
-
-    setLoading(false);
-  }, [date, view]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  async function handleConfirmRequestAction(reason) {
+  function handleConfirmRequestAction(reason) {
     const { mode, request } = modalState;
     if (!request || submittingAction) return;
 
     const requestId = request.id ?? request.request_id;
-    setSubmittingAction(true);
+    setRequests((previous) =>
+      previous.map((item) =>
+        (item.id ?? item.request_id) === requestId
+          ? { ...item, status: mode === "accept" ? "accepted" : "declined", decline_reason: reason }
+          : item,
+      ),
+    );
+    setActionFeedback({
+      variant: mode === "accept" ? "success" : "info",
+      title: mode === "accept" ? "Substitution request accepted" : "Substitution request declined",
+      message: "This decision is shown in this frontend preview only.",
+    });
+    setModalState({ open: false, mode: null, request: null });
     setModalError("");
-    try {
-      if (mode === "accept") {
-        await acceptSubstitutionRequest(requestId);
-        setActionFeedback({
-          variant: "success",
-          title: "Substitution request accepted",
-          message: `You accepted ${request.subject_name ?? request.subject ?? "the substitution request"}.`,
-        });
-      } else {
-        await declineSubstitutionRequest(requestId, { reason });
-        setActionFeedback({
-          variant: "info",
-          title: "Substitution request declined",
-          message: "Your decline reason has been recorded for HOD review.",
-        });
-      }
-      setModalState({ open: false, mode: null, request: null });
-      await loadData();
-    } catch (err) {
-      setModalError(err.message || "Unable to submit request response.");
-    } finally {
-      setSubmittingAction(false);
-    }
   }
 
-  async function handleNotificationClick(item) {
+  function handleNotificationClick(item) {
     const id = item.id ?? item.notification_id;
-    if (id && !item.is_read && !item.read) {
-      try {
-        await markNotificationRead(id);
-      } catch {
-        // Navigation still proceeds even if read-receipt call fails.
-      }
-    }
+    setNotifications((previous) =>
+      previous.map((entry) =>
+        (entry.id ?? entry.notification_id) === id
+          ? { ...entry, is_read: true, read: true }
+          : entry,
+      ),
+    );
     navigate(notificationRoute(item));
   }
 
@@ -219,20 +153,9 @@ export default function FacultyDashboardPage() {
               >
                 <AlertTriangle size={16} aria-hidden="true" /> Emergency Absence
               </button>
-              <button
-                type="button"
-                onClick={loadData}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
-              >
-                <RefreshCw size={16} aria-hidden="true" /> Refresh
-              </button>
             </div>
           }
         />
-
-        {error && (
-          <AlertBanner variant="warning" title="Data availability" message={error} className="mb-6" />
-        )}
 
         {actionFeedback && (
           <AlertBanner
@@ -472,6 +395,7 @@ export default function FacultyDashboardPage() {
         onConfirm={handleConfirmRequestAction}
         onClose={() => !submittingAction && setModalState({ open: false, mode: null, request: null })}
       />
+
     </div>
   );
 }

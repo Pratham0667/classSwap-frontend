@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { RefreshCw, Search } from "lucide-react";
 import PageHeader from "../../components/layout/PageHeader.jsx";
 import AlertBanner from "../../components/common/AlertBanner.jsx";
@@ -63,6 +63,11 @@ export default function InboxPage() {
   const loadRequests = useCallback(async () => {
     setLoading(true);
     setError("");
+    if (isHod) {
+      setRequests([]);
+      setLoading(false);
+      return;
+    }
     try {
       const data = await getSubstitutionRequests({
         status: activeTab !== "all" ? activeTab : undefined,
@@ -168,6 +173,33 @@ export default function InboxPage() {
     }
   }
 
+  if (isHod) {
+      return (
+        <div className="min-h-full bg-slate-50">
+          <div className="mx-auto w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
+            <PageHeader
+              title="HOD Request Inbox"
+              description="Substitution inbox preview. Absence requests have a dedicated local review queue."
+            />
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <EmptyState
+                title="No substitution requests in this preview"
+                description="Use the Faculty Absence review page to inspect, approve, or reject department absence requests."
+                action={
+                  <Link
+                    to="/hod/absence"
+                    className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-medium text-white hover:bg-slate-900"
+                  >
+                    Review absence requests
+                  </Link>
+                }
+              />
+            </section>
+          </div>
+        </div>
+      );
+  }
+
   return (
     <div className="min-h-full bg-slate-50">
       <div className="mx-auto w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
@@ -182,13 +214,15 @@ export default function InboxPage() {
           }
           action={
             <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => navigate("/requests/status")}
-                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-              >
-                Status Tracker
-              </button>
+              {!isHod && (
+                <button
+                  type="button"
+                  onClick={() => navigate("/requests/status")}
+                  className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+                >
+                  Status Tracker
+                </button>
+              )}
               <button
                 type="button"
                 onClick={loadRequests}
