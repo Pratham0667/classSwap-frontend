@@ -12,8 +12,6 @@ The frontend technology stack is:
 
 The frontend is responsible for presenting information, collecting user input, managing client-side UI state, and communicating with backend endpoints. Authentication, authorisation, timetable rules, substitution eligibility, and data persistence must be enforced by the backend.
 
-> **Implementation status:** This README documents the updated frontend direction requested for ClassSwap. The earlier repository snapshot contained FastAPI/Jinja2 templates and HTMX interactions. Those legacy templates must be migrated or replaced as the React frontend is implemented. Do not treat the proposed React structure below as an existing repository tree unless it has been created in the current branch.
-
 ---
 
 ## 2. Frontend Technology
