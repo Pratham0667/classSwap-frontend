@@ -1,24 +1,89 @@
 import { NavLink, Outlet } from "react-router-dom";
-import { Bell, CalendarDays, LayoutDashboard, LogOut, UserRound } from "lucide-react";
+import {
+  AlertTriangle,
+  Bell,
+  Building2,
+  CalendarCheck2,
+  CalendarClock,
+  CalendarDays,
+  FileChartColumn,
+  FileWarning,
+  GraduationCap,
+  Inbox,
+  LayoutDashboard,
+  LogOut,
+  Settings,
+  UserRound,
+  Users,
+} from "lucide-react";
 import { useAuth } from "../context/AuthContext.jsx";
 
-const links = [
+const commonLinks = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/timetable", label: "Timetable", icon: CalendarDays },
   { to: "/inbox", label: "Requests", icon: Bell },
   { to: "/profile", label: "Profile", icon: UserRound },
 ];
 
+const deanLinks = [
+  { to: "/dean", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/department/select", label: "Departments", icon: Building2 },
+  { to: "/dean", label: "Faculty Overview", icon: Users },
+  { to: "/timetable", label: "College Timetable", icon: CalendarDays },
+  { to: "/inbox", label: "Substitution Activity", icon: Bell },
+  { to: "/reports", label: "Reports & Analytics", icon: FileChartColumn },
+  { to: "/notifications", label: "Operational Alerts", icon: Bell },
+  { to: "/profile", label: "Settings", icon: Settings },
+];
+
+const facultyLinks = [
+  { to: "/faculty", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/timetable", label: "My Timetable", icon: CalendarDays },
+  { to: "/absence", label: "Submit Absence", icon: FileWarning },
+  { to: "/absence/emergency", label: "Emergency Absence", icon: AlertTriangle },
+  { to: "/faculty/affected-classes", label: "Affected Classes", icon: CalendarClock },
+  { to: "/inbox", label: "Substitution Requests", icon: Inbox },
+  { to: "/faculty/compensation", label: "Compensation", icon: GraduationCap },
+  { to: "/notifications", label: "Notifications", icon: Bell },
+  { to: "/profile", label: "Profile", icon: UserRound },
+];
+
+const studentLinks = [
+  { to: "/student", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/timetable", label: "My Timetable", icon: CalendarDays },
+  { to: "/student/changes", label: "Timetable Changes", icon: CalendarCheck2 },
+  { to: "/notifications", label: "Notifications", icon: Bell },
+  { to: "/profile", label: "Profile", icon: UserRound },
+];
+
+function getLinksForRole(role) {
+  if (role === "dean") return deanLinks;
+  if (role === "faculty") return facultyLinks;
+  if (role === "student") return studentLinks;
+  return commonLinks;
+}
+
 export default function AppLayout() {
   const { user, logout } = useAuth();
+  const links = getLinksForRole(user?.role);
+
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
-      <aside className="w-full border-b border-slate-200 bg-white p-4 md:min-h-screen md:w-64 md:border-b-0 md:border-r">
+      <aside className="w-full border-b border-slate-200 bg-white p-4 md:min-h-screen md:w-64 md:shrink-0 md:border-b-0 md:border-r">
         <div className="mb-6 text-xl font-bold text-indigo-700">ClassSwap</div>
-        <nav className="flex gap-2 overflow-x-auto md:flex-col">
-          {links.map(({ to, label, icon: Icon }) => (
-            <NavLink key={to} to={to} className={({ isActive }) => `flex items-center gap-3 rounded-lg px-3 py-2 text-sm ${isActive ? "bg-indigo-50 font-semibold text-indigo-700" : "text-slate-600 hover:bg-slate-100"}`}>
-              <Icon size={18} />{label}
+        <nav className="flex gap-2 overflow-x-auto pb-1 md:flex-col md:pb-0" aria-label="Sidebar navigation">
+          {links.map(({ to, label, icon: _Icon }) => (
+            <NavLink
+              key={label}
+              to={to}
+              className={({ isActive }) =>
+                `flex shrink-0 items-center gap-3 whitespace-nowrap rounded-lg px-3 py-2 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 ${
+                  isActive ? "bg-indigo-50 font-semibold text-indigo-700" : "text-slate-600 hover:bg-slate-100"
+                }`
+              }
+            >
+              <_Icon size={18} aria-hidden="true" />
+              {label}
             </NavLink>
           ))}
         </nav>
@@ -28,10 +93,24 @@ export default function AppLayout() {
           <span className="font-medium text-slate-700">ClassSwap Portal</span>
           <div className="flex items-center gap-3 text-sm text-slate-600">
             <span>{user?.name ?? "Signed-in user"}</span>
-            <button onClick={logout} className="inline-flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-100" type="button"><LogOut size={16} />Logout</button>
+            {user?.role && (
+              <span className="hidden rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-indigo-700 sm:inline-block">
+                {user.role}
+              </span>
+            )}
+            <button
+              onClick={logout}
+              className="inline-flex items-center gap-2 rounded-lg px-3 py-2 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+              type="button"
+            >
+              <LogOut size={16} aria-hidden="true" />
+              Logout
+            </button>
           </div>
         </header>
-        <main><Outlet /></main>
+        <main>
+          <Outlet />
+        </main>
       </div>
     </div>
   );

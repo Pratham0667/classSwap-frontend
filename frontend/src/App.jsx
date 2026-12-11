@@ -8,7 +8,10 @@ import UnauthorizedPage from "./pages/errors/UnauthorizedPage.jsx";
 import DeanDashboardPage from "./pages/dean/DeanDashboardPage.jsx";
 import HodDashboardPage from "./pages/hod/HodDashboardPage.jsx";
 import FacultyDashboardPage from "./pages/faculty/FacultyDashboardPage.jsx";
+import AffectedClassesPage from "./pages/faculty/AffectedClassesPage.jsx";
+import CompensationPage from "./pages/faculty/CompensationPage.jsx";
 import StudentDashboardPage from "./pages/student/StudentDashboardPage.jsx";
+import StudentTimetableChangesPage from "./pages/student/StudentTimetableChangesPage.jsx";
 import TimetablePage from "./pages/shared/TimetablePage.jsx";
 import NotificationsPage from "./pages/shared/NotificationsPage.jsx";
 import ProfilePage from "./pages/shared/ProfilePage.jsx";
@@ -18,9 +21,15 @@ import SuggestionsPage from "./pages/faculty/SuggestionsPage.jsx";
 import InboxPage from "./pages/shared/InboxPage.jsx";
 import ReportsPage from "./pages/shared/ReportsPage.jsx";
 import DepartmentSelectPage from "./pages/shared/DepartmentSelectPage.jsx";
+import { useAuth } from "./context/AuthContext.jsx";
 
-function Placeholder({ title }) {
-  return <section className="page-container"><h1 className="page-title">{title}</h1><p className="text-slate-600">This screen is scaffolded. Connect it to the backend API and implement its workflow.</p></section>;
+function DashboardRedirect() {
+  const { user } = useAuth();
+  if (user?.role === "dean") return <Navigate to="/dean" replace />;
+  if (user?.role === "hod") return <Navigate to="/hod" replace />;
+  if (user?.role === "faculty") return <Navigate to="/faculty" replace />;
+  if (user?.role === "student") return <Navigate to="/student" replace />;
+  return <Navigate to="/unauthorized" replace />;
 }
 
 export default function App() {
@@ -32,19 +41,23 @@ export default function App() {
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
           <Route index element={<Navigate to="/dashboard" replace />} />
-          <Route path="/dashboard" element={<Placeholder title="Dashboard" />} />
+          <Route path="/dashboard" element={<DashboardRedirect />} />
           <Route path="/dean" element={<ProtectedRoute roles={["dean"]}><DeanDashboardPage /></ProtectedRoute>} />
+          <Route path="/dean/dashboard" element={<ProtectedRoute roles={["dean"]}><DeanDashboardPage /></ProtectedRoute>} />
           <Route path="/hod" element={<ProtectedRoute roles={["hod"]}><HodDashboardPage /></ProtectedRoute>} />
           <Route path="/faculty" element={<ProtectedRoute roles={["faculty"]}><FacultyDashboardPage /></ProtectedRoute>} />
+          <Route path="/faculty/affected-classes" element={<ProtectedRoute roles={["faculty"]}><AffectedClassesPage /></ProtectedRoute>} />
+          <Route path="/faculty/compensation" element={<ProtectedRoute roles={["faculty"]}><CompensationPage /></ProtectedRoute>} />
           <Route path="/student" element={<ProtectedRoute roles={["student"]}><StudentDashboardPage /></ProtectedRoute>} />
-          <Route path="/department/select" element={<DepartmentSelectPage />} />
+          <Route path="/student/changes" element={<ProtectedRoute roles={["student"]}><StudentTimetableChangesPage /></ProtectedRoute>} />
+          <Route path="/department/select" element={<ProtectedRoute roles={["dean", "hod"]}><DepartmentSelectPage /></ProtectedRoute>} />
           <Route path="/timetable" element={<TimetablePage />} />
           <Route path="/absence" element={<ProtectedRoute roles={["faculty"]}><AbsencePage /></ProtectedRoute>} />
           <Route path="/absence/emergency" element={<ProtectedRoute roles={["faculty"]}><EmergencyAbsencePage /></ProtectedRoute>} />
           <Route path="/suggestions" element={<ProtectedRoute roles={["faculty", "hod"]}><SuggestionsPage /></ProtectedRoute>} />
-          <Route path="/inbox" element={<InboxPage />} />
+          <Route path="/inbox" element={<ProtectedRoute roles={["dean", "hod", "faculty"]}><InboxPage /></ProtectedRoute>} />
           <Route path="/notifications" element={<NotificationsPage />} />
-          <Route path="/reports" element={<ReportsPage />} />
+          <Route path="/reports" element={<ProtectedRoute roles={["dean", "hod"]}><ReportsPage /></ProtectedRoute>} />
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/unauthorized" element={<UnauthorizedPage />} />
         </Route>
