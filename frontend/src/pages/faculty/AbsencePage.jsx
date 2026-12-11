@@ -1,0 +1,4 @@
+import PageHeader from "../../components/layout/PageHeader.jsx";
+export default function AbsencePage() {
+  return <div className="page-container"><PageHeader title="Report Absence" description="Submit a regular absence for a selected date and duration." /><form className="max-w-xl space-y-4 rounded-xl bg-white p-6 shadow-sm"><label className="block text-sm font-medium">Date<input type="date" className="mt-1 block w-full rounded-lg border border-slate-300 p-2" /></label><label className="block text-sm font-medium">Duration<select className="mt-1 block w-full rounded-lg border border-slate-300 p-2"><option value="">Select duration</option><option>Forenoon</option><option>Afternoon</option><option>Entire Day</option></select></label><p className="text-sm text-slate-500">Wire this form to the absence API and load affected classes from the backend.</p></form></div>;
+}
