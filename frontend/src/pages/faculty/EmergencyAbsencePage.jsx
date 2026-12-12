@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { AlertTriangle, Clock3, MapPin } from "lucide-react";
 import PageHeader from "../../components/layout/PageHeader.jsx";
 import AlertBanner from "../../components/common/AlertBanner.jsx";
 import ConfirmModal from "../../components/common/ConfirmModal.jsx";
 import EmptyState from "../../components/common/EmptyState.jsx";
-import LoadingState from "../../components/common/LoadingState.jsx";
-import StatusBadge from "../../components/common/StatusBadge.jsx";
-import { getAffectedClassesPreview, submitEmergencyAbsence } from "../../services/absenceService.js";
-import { extractList, formatTimeRange } from "../../utils/dataHelpers.js";
+import SuggestedSubstitutes from "../../components/common/SuggestedSubstitutes.jsx";
+import { useAuth } from "../../context/AuthContext.jsx";
+import {
+  getDemoFacultyForDepartment,
+  getFacultyClassesForDate,
+  getInitialFacultyId,
+} from "../../constants/absenceDemoData.js";
+import { toLocalDateKey } from "../../utils/dataHelpers.js";
 import { isRequired } from "../../utils/validation.js";
 
 const EMERGENCY_CATEGORIES = [
@@ -19,80 +23,58 @@ const EMERGENCY_CATEGORIES = [
   "Other",
 ];
 
+function classOverlapsWindow(entry, startTime, endTime) {
+  if (!startTime) return true;
+  return entry.endTime > startTime && (!endTime || entry.startTime < endTime);
+}
+
 export default function EmergencyAbsencePage() {
-  const today = new Date().toISOString().slice(0, 10);
+  const { user, selectedDepartment } = useAuth();
+  const today = toLocalDateKey();
+  const departmentId = selectedDepartment?.id
+    ?? selectedDepartment?.department_id
+    ?? user?.department_id
+    ?? "";
+  const facultyOptions = getDemoFacultyForDepartment(departmentId);
+
+  const [facultyId, setFacultyId] = useState(() => getInitialFacultyId(facultyOptions, user));
   const [date, setDate] = useState(today);
   const [startTime, setStartTime] = useState("");
   const [endTime, setEndTime] = useState("");
-  const [affectedPeriod, setAffectedPeriod] = useState("");
   const [category, setCategory] = useState("Medical Emergency");
   const [reason, setReason] = useState("");
+  const [selectedSubstitutes, setSelectedSubstitutes] = useState({});
   const [fieldErrors, setFieldErrors] = useState({});
-
-  const [affectedClasses, setAffectedClasses] = useState([]);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState("");
-
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState("");
-  const [submissionResult, setSubmissionResult] = useState(null);
+  const [submissionTimestamp, setSubmissionTimestamp] = useState("");
 
-  useEffect(() => {
-    let active = true;
-    if (!date || (!startTime && !affectedPeriod)) {
-      setAffectedClasses([]);
-      setPreviewError("");
-      return undefined;
-    }
-
-    setPreviewLoading(true);
-    setPreviewError("");
-    getAffectedClassesPreview({
-      date,
-      start_time: startTime || undefined,
-      end_time: endTime || undefined,
-      period: affectedPeriod || undefined,
-      emergency: "true",
-    })
-      .then((data) => {
-        if (!active) return;
-        setAffectedClasses(extractList(data, ["affected_classes", "classes", "entries", "data"]));
-      })
-      .catch((err) => {
-        if (!active) return;
-        setAffectedClasses([]);
-        setPreviewError(err.message || "Unable to fetch affected classes from the backend.");
-      })
-      .finally(() => {
-        if (active) setPreviewLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, [date, startTime, endTime, affectedPeriod]);
-
+  const selectedFaculty = facultyOptions.find((faculty) => faculty.id === facultyId);
+  const facultyClasses = useMemo(
+    () => getFacultyClassesForDate(facultyId, date),
+    [date, facultyId],
+  );
+  const affectedClasses = useMemo(
+    () => facultyClasses.filter((entry) => classOverlapsWindow(entry, startTime, endTime)),
+    [endTime, facultyClasses, startTime],
+  );
   const groupedBySection = useMemo(() => {
     const groups = new Map();
-    affectedClasses.forEach((entry) => {
-      const sectionKey = entry.section_name ?? entry.section ?? "Unassigned Section";
-      if (!groups.has(sectionKey)) groups.set(sectionKey, []);
-      groups.get(sectionKey).push(entry);
+    facultyClasses.forEach((entry) => {
+      if (!groups.has(entry.section)) groups.set(entry.section, []);
+      groups.get(entry.section).push(entry);
     });
-    return Array.from(groups.entries());
-  }, [affectedClasses]);
+    return [...groups.entries()];
+  }, [facultyClasses]);
 
   function validateForm() {
     const errors = {};
+    if (!isRequired(facultyId)) errors.faculty = "Select a faculty member.";
     if (!isRequired(date)) errors.date = "Absence date is required.";
-    if (!isRequired(startTime) && !isRequired(affectedPeriod)) {
-      errors.startTime = "Provide an effective start time or affected period.";
-    }
+    if (!isRequired(startTime)) errors.startTime = "Effective start time is required.";
     if (startTime && endTime && endTime <= startTime) {
-      errors.endTime = "End time must be after start time.";
+      errors.endTime = "End time must be after the start time.";
     }
-    if (!isRequired(category)) errors.category = "Emergency category is required.";
+    if (!isRequired(category)) errors.category = "Select an emergency category.";
     if (!isRequired(reason)) errors.reason = "Please provide emergency details.";
     setFieldErrors(errors);
     return Object.keys(errors).length === 0;
@@ -100,34 +82,12 @@ export default function EmergencyAbsencePage() {
 
   function handleOpenConfirm(event) {
     event.preventDefault();
-    setSubmitError("");
-    if (validateForm()) {
-      setConfirmOpen(true);
-    }
+    if (validateForm()) setConfirmOpen(true);
   }
 
-  async function handleConfirmSubmit() {
-    if (submitting) return;
-    setSubmitting(true);
-    setSubmitError("");
-    try {
-      const result = await submitEmergencyAbsence({
-        date,
-        absence_date: date,
-        start_time: startTime || undefined,
-        end_time: endTime || undefined,
-        affected_period: affectedPeriod ? Number(affectedPeriod) : undefined,
-        category,
-        reason: reason.trim(),
-      });
-      setSubmissionResult(result ?? { status: "pending_hod_action" });
-      setConfirmOpen(false);
-      setReason("");
-    } catch (err) {
-      setSubmitError(err.message || "Failed to submit emergency absence.");
-    } finally {
-      setSubmitting(false);
-    }
+  function handleConfirmSubmit() {
+    setSubmissionTimestamp(new Date().toLocaleString());
+    setConfirmOpen(false);
   }
 
   return (
@@ -135,7 +95,7 @@ export default function EmergencyAbsencePage() {
       <div className="mx-auto w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
         <PageHeader
           title="Emergency Absence"
-          description="Report immediate or unexpected unavailability and review affected classes grouped by section."
+          description="Review every class on the selected date, grouped by section, before recording a local preview."
           action={
             <Link
               to="/absence"
@@ -146,42 +106,55 @@ export default function EmergencyAbsencePage() {
           }
         />
 
-        {submissionResult && (
+        {submissionTimestamp && (
           <AlertBanner
             variant="warning"
-            title="Emergency absence submitted"
-            message={`Status: ${submissionResult.status ?? "Submitted — pending HOD/Admin action"}.`}
+            title="Emergency absence recorded locally"
+            message={`Preview submitted ${submissionTimestamp}. No request was sent.`}
             className="mb-6"
-          >
-            <div className="mt-2 flex flex-wrap gap-3 text-xs">
-              {submissionResult.id && <span className="font-medium">Reference ID: #{submissionResult.id}</span>}
-              <Link to="/faculty/affected-classes" className="font-semibold underline">
-                View affected classes &amp; coverage status
-              </Link>
-            </div>
-          </AlertBanner>
+          />
         )}
 
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-          <form
-            onSubmit={handleOpenConfirm}
-            noValidate
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6"
-          >
+        <form onSubmit={handleOpenConfirm} noValidate className="space-y-6">
+          <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
+            <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm sm:p-6">
             <div className="flex items-center gap-2">
-              <span className="rounded-lg bg-rose-50 p-2 text-rose-600">
+              <span className="rounded-lg bg-slate-100 p-2 text-slate-700">
                 <AlertTriangle size={18} aria-hidden="true" />
               </span>
               <div>
                 <h2 className="font-semibold text-slate-900">Emergency Unavailability Details</h2>
-                <p className="text-xs text-slate-500">Separate urgent workflow for immediate class coverage</p>
+                <p className="text-xs text-slate-500">Frontend-only preview workflow</p>
               </div>
             </div>
 
-            <div className="mt-5 grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="sm:col-span-2">
+            <div className="mt-5 space-y-4">
+              <div>
+                <label htmlFor="emergency-faculty" className="block text-sm font-medium text-slate-700">
+                  Requesting Faculty Member <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  id="emergency-faculty"
+                  required
+                  value={facultyId}
+                  onChange={(event) => {
+                    setFacultyId(event.target.value);
+                    setSelectedSubstitutes({});
+                    setFieldErrors((previous) => ({ ...previous, faculty: "" }));
+                  }}
+                  className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                >
+                  <option value="">Select faculty member</option>
+                  {facultyOptions.map((faculty) => (
+                    <option key={faculty.id} value={faculty.id}>{faculty.name}</option>
+                  ))}
+                </select>
+                {fieldErrors.faculty && <p role="alert" className="mt-1 text-xs text-rose-600">{fieldErrors.faculty}</p>}
+              </div>
+
+              <div>
                 <label htmlFor="emergency-date" className="block text-sm font-medium text-slate-700">
-                  Absence Date <span className="text-rose-600">*</span>
+                  Selected Date <span className="text-rose-600">*</span>
                 </label>
                 <input
                   id="emergency-date"
@@ -191,75 +164,46 @@ export default function EmergencyAbsencePage() {
                   onChange={(event) => setDate(event.target.value)}
                   className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
-                {fieldErrors.date && (
-                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
-                    {fieldErrors.date}
-                  </p>
-                )}
+                {fieldErrors.date && <p role="alert" className="mt-1 text-xs text-rose-600">{fieldErrors.date}</p>}
               </div>
 
-              <div>
-                <label htmlFor="emergency-start" className="block text-sm font-medium text-slate-700">
-                  Effective Start Time
-                </label>
-                <input
-                  id="emergency-start"
-                  type="time"
-                  value={startTime}
-                  onChange={(event) => {
-                    setStartTime(event.target.value);
-                    if (fieldErrors.startTime) setFieldErrors((prev) => ({ ...prev, startTime: "" }));
-                  }}
-                  className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                />
-              </div>
-
-              <div>
-                <label htmlFor="emergency-end" className="block text-sm font-medium text-slate-700">
-                  End Time (Optional)
-                </label>
-                <input
-                  id="emergency-end"
-                  type="time"
-                  value={endTime}
-                  onChange={(event) => {
-                    setEndTime(event.target.value);
-                    if (fieldErrors.endTime) setFieldErrors((prev) => ({ ...prev, endTime: "" }));
-                  }}
-                  className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                />
-                {fieldErrors.endTime && (
-                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
-                    {fieldErrors.endTime}
-                  </p>
-                )}
-              </div>
-
-              <div>
-                <label htmlFor="emergency-period" className="block text-sm font-medium text-slate-700">
-                  Affected Period (Optional)
-                </label>
-                <select
-                  id="emergency-period"
-                  value={affectedPeriod}
-                  onChange={(event) => {
-                    setAffectedPeriod(event.target.value);
-                    if (fieldErrors.startTime) setFieldErrors((prev) => ({ ...prev, startTime: "" }));
-                  }}
-                  className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                >
-                  <option value="">All periods from start time</option>
-                  {[1, 2, 3, 4, 5, 6, 7, 8].map((period) => (
-                    <option key={period} value={period}>
-                      Period {period}
-                    </option>
-                  ))}
-                </select>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="emergency-start" className="block text-sm font-medium text-slate-700">
+                    Effective Start Time <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    id="emergency-start"
+                    type="time"
+                    required
+                    value={startTime}
+                    onChange={(event) => {
+                      setStartTime(event.target.value);
+                      setFieldErrors((previous) => ({ ...previous, startTime: "" }));
+                    }}
+                    className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                  {fieldErrors.startTime && <p role="alert" className="mt-1 text-xs text-rose-600">{fieldErrors.startTime}</p>}
+                </div>
+                <div>
+                  <label htmlFor="emergency-end" className="block text-sm font-medium text-slate-700">End Time (Optional)</label>
+                  <input
+                    id="emergency-end"
+                    type="time"
+                    value={endTime}
+                    onChange={(event) => {
+                      setEndTime(event.target.value);
+                      setFieldErrors((previous) => ({ ...previous, endTime: "" }));
+                    }}
+                    className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  />
+                  {fieldErrors.endTime && <p role="alert" className="mt-1 text-xs text-rose-600">{fieldErrors.endTime}</p>}
+                </div>
               </div>
 
               <div>
                 <label htmlFor="emergency-category" className="block text-sm font-medium text-slate-700">
-                  Emergency Category <span className="text-rose-600">*</span>
+                  Emergency Category
                 </label>
                 <select
                   id="emergency-category"
@@ -267,21 +211,11 @@ export default function EmergencyAbsencePage() {
                   onChange={(event) => setCategory(event.target.value)}
                   className="mt-1.5 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 >
-                  {EMERGENCY_CATEGORIES.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
-                    </option>
-                  ))}
+                  {EMERGENCY_CATEGORIES.map((item) => <option key={item} value={item}>{item}</option>)}
                 </select>
               </div>
 
-              {fieldErrors.startTime && (
-                <p role="alert" className="sm:col-span-2 text-xs font-medium text-rose-600">
-                  {fieldErrors.startTime}
-                </p>
-              )}
-
-              <div className="sm:col-span-2">
+              <div>
                 <label htmlFor="emergency-reason" className="block text-sm font-medium text-slate-700">
                   Reason / Urgent Details <span className="text-rose-600">*</span>
                 </label>
@@ -292,132 +226,114 @@ export default function EmergencyAbsencePage() {
                   value={reason}
                   onChange={(event) => {
                     setReason(event.target.value);
-                    if (fieldErrors.reason) setFieldErrors((prev) => ({ ...prev, reason: "" }));
+                    setFieldErrors((previous) => ({ ...previous, reason: "" }));
                   }}
-                  placeholder="Describe the emergency situation briefly for HOD review..."
+                  placeholder="Describe the emergency situation briefly..."
                   className="mt-1.5 block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
-                {fieldErrors.reason && (
-                  <p role="alert" className="mt-1 text-xs font-medium text-rose-600">
-                    {fieldErrors.reason}
-                  </p>
-                )}
+                {fieldErrors.reason && <p role="alert" className="mt-1 text-xs text-rose-600">{fieldErrors.reason}</p>}
               </div>
             </div>
 
-            {submitError && (
-              <AlertBanner variant="error" title="Submission failed" message={submitError} className="mt-4" />
-            )}
-
-            <div className="mt-6 flex justify-end">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex items-center gap-2 rounded-lg bg-rose-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-rose-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 disabled:opacity-50"
-              >
-                <AlertTriangle size={16} aria-hidden="true" /> Review &amp; Submit Emergency Absence
-              </button>
-            </div>
-          </form>
+            </section>
 
           <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
             <div className="border-b border-slate-100 px-5 py-4">
-              <h2 className="font-semibold text-slate-900">Affected Classes Grouped by Section</h2>
+              <h2 className="font-semibold text-slate-900">Classes on Selected Date</h2>
               <p className="mt-1 text-xs text-slate-500">
-                Review classes impacted by your emergency absence prior to submission
+                All scheduled periods for {selectedFaculty?.name ?? "the selected faculty"} · {date || "select a date"}
               </p>
             </div>
-
             <div className="p-5">
-              {!startTime && !affectedPeriod ? (
-                <EmptyState
-                  title="Enter start time or affected period"
-                  description="Specify when your unavailability starts to load affected classes grouped by section."
-                />
-              ) : previewLoading ? (
-                <LoadingState label="Loading affected classes..." />
-              ) : previewError ? (
-                <AlertBanner variant="warning" title="Affected classes preview unavailable" message={previewError} />
+              {!facultyId || !date ? (
+                <EmptyState title="Select faculty and date" description="The timetable preview updates locally when both are selected." />
               ) : groupedBySection.length ? (
                 <div className="space-y-4">
                   {groupedBySection.map(([sectionName, classes]) => (
-                    <div key={sectionName} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-                      <div className="mb-2.5 flex items-center justify-between">
-                        <h3 className="text-sm font-semibold text-slate-900">{sectionName}</h3>
-                        <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-slate-600 border border-slate-200">
-                          {classes.length} class(es)
+                    <section key={sectionName} className="rounded-lg border border-slate-200 bg-slate-50 p-4">
+                      <div className="mb-2.5 flex items-center justify-between gap-2">
+                        <h3 className="text-sm font-semibold text-slate-900">Section {sectionName}</h3>
+                        <span className="rounded-full border border-slate-200 bg-white px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                          {classes.length} {classes.length === 1 ? "class" : "classes"}
                         </span>
                       </div>
                       <div className="space-y-2">
-                        {classes.map((entry, idx) => (
-                          <div
-                            key={entry.id ?? idx}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs"
-                          >
-                            <div>
-                              <p className="font-semibold text-slate-800">
-                                {entry.subject_name ?? entry.subject ?? "Subject"}
-                              </p>
-                              <div className="mt-0.5 flex flex-wrap gap-3 text-slate-500">
-                                <span className="inline-flex items-center gap-1">
-                                  <Clock3 size={12} aria-hidden="true" />
-                                  Period {entry.period ?? entry.period_number ?? "—"} ({formatTimeRange(entry)})
-                                </span>
-                                <span className="inline-flex items-center gap-1">
-                                  <MapPin size={12} aria-hidden="true" />
-                                  {entry.classroom ?? entry.room ?? "—"}
+                        {classes.map((entry) => {
+                          const impacted = classOverlapsWindow(entry, startTime, endTime);
+                          return (
+                            <article key={entry.id} className="rounded-lg border border-slate-200 bg-white px-3 py-2.5">
+                              <div className="flex flex-wrap items-start justify-between gap-2">
+                                <div>
+                                  <h4 className="text-sm font-semibold text-slate-900">{entry.subjectName}</h4>
+                                  <p className="mt-0.5 text-xs text-slate-500">{entry.classType}</p>
+                                </div>
+                                <span className={`rounded-full px-2.5 py-1 text-[11px] font-semibold ${impacted ? "bg-rose-50 text-rose-700" : "bg-slate-100 text-slate-600"}`}>
+                                  {impacted ? "Within reported window" : "Before reported window"}
                                 </span>
                               </div>
-                            </div>
-                            <StatusBadge status="emergency" label="Impacted" />
-                          </div>
-                        ))}
+                              <div className="mt-2 flex flex-wrap gap-4 text-xs text-slate-600">
+                                <span className="inline-flex items-center gap-1"><Clock3 size={12} />Period {entry.period} · {entry.startTime}–{entry.endTime}</span>
+                                <span className="inline-flex items-center gap-1"><MapPin size={12} />{entry.roomName}</span>
+                              </div>
+                            </article>
+                          );
+                        })}
                       </div>
-                    </div>
+                    </section>
                   ))}
                 </div>
               ) : (
-                <EmptyState
-                  title="No affected classes returned"
-                  description="No classes match the selected emergency window."
-                />
+                <EmptyState title="No classes scheduled" description="No CSV timetable entries match this faculty member and date." />
               )}
             </div>
           </section>
-        </div>
+          </div>
+
+          <SuggestedSubstitutes
+            classes={affectedClasses}
+            departmentId={departmentId}
+            excludedFacultyId={facultyId}
+            selectedSubstitutes={selectedSubstitutes}
+            onSelect={(classId, substituteId) => {
+              setSelectedSubstitutes((previous) => ({ ...previous, [classId]: substituteId }));
+            }}
+          />
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-800 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500"
+            >
+              <AlertTriangle size={16} aria-hidden="true" /> Review Emergency Absence
+            </button>
+          </div>
+        </form>
       </div>
 
       <ConfirmModal
         open={confirmOpen}
-        title="Confirm emergency absence submission"
-        description="Submitting an emergency absence notifies the HOD/Admin for urgent coverage."
-        confirmLabel="Submit Emergency Absence"
+        title="Confirm emergency absence preview"
+        description="Review the request details before recording this frontend-only demonstration."
+        confirmLabel="Record Demo Request"
         confirmVariant="danger"
-        submitting={submitting}
-        error={submitError}
         onConfirm={handleConfirmSubmit}
-        onClose={() => !submitting && setConfirmOpen(false)}
+        onClose={() => setConfirmOpen(false)}
       >
         <dl className="grid grid-cols-1 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-2">
-          <div>
-            <dt className="text-xs text-slate-500">Date</dt>
-            <dd className="font-medium text-slate-900">{date}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">Category</dt>
-            <dd className="font-medium text-slate-900">{category}</dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">Effective From</dt>
-            <dd className="font-medium text-slate-900">
-              {startTime || (affectedPeriod ? `Period ${affectedPeriod}` : "—")}
-              {endTime ? ` to ${endTime}` : ""}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-xs text-slate-500">Impacted Sections</dt>
-            <dd className="font-medium text-slate-900">
-              {previewError ? "Preview unavailable" : `${groupedBySection.length} section(s)`}
+          <div><dt className="text-xs text-slate-500">Faculty member</dt><dd className="font-medium text-slate-900">{selectedFaculty?.name ?? "—"}</dd></div>
+          <div><dt className="text-xs text-slate-500">Date and window</dt><dd className="font-medium text-slate-900">{date} · {startTime}{endTime ? `–${endTime}` : " onward"}</dd></div>
+          <div><dt className="text-xs text-slate-500">Emergency category</dt><dd className="font-medium text-slate-900">{category}</dd></div>
+          <div><dt className="text-xs text-slate-500">Submission timestamp</dt><dd className="font-medium text-slate-900">{new Date().toLocaleString()}</dd></div>
+          <div className="sm:col-span-2"><dt className="text-xs text-slate-500">Reason</dt><dd className="font-medium text-slate-900">{reason}</dd></div>
+          <div className="sm:col-span-2"><dt className="text-xs text-slate-500">Affected classes for review</dt><dd className="font-medium text-slate-900">{facultyClasses.length} across {groupedBySection.length} section(s)</dd></div>
+          <div className="sm:col-span-2">
+            <dt className="text-xs text-slate-500">Preferred substitutes</dt>
+            <dd className="mt-1 space-y-1 font-medium text-slate-900">
+              {affectedClasses.length ? affectedClasses.map((classItem) => (
+                <p key={classItem.id}>
+                  {classItem.subjectName}: {facultyOptions.find((faculty) => faculty.id === selectedSubstitutes[classItem.id])?.name ?? "No preference"}
+                </p>
+              )) : "No affected classes"}
             </dd>
           </div>
         </dl>

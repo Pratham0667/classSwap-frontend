@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
@@ -7,8 +7,6 @@ import {
   ChevronRight,
   Clock3,
   GraduationCap,
-  RefreshCw,
-  Sparkles,
   Users,
   XCircle,
 } from "lucide-react";
@@ -16,107 +14,98 @@ import PageHeader from "../../components/layout/PageHeader.jsx";
 import AlertBanner from "../../components/common/AlertBanner.jsx";
 import ConfirmModal from "../../components/common/ConfirmModal.jsx";
 import EmptyState from "../../components/common/EmptyState.jsx";
-import LoadingState from "../../components/common/LoadingState.jsx";
 import StatusBadge from "../../components/common/StatusBadge.jsx";
 import MetricCard from "../../components/dashboard/MetricCard.jsx";
+import { useAbsenceRequests } from "../../context/useAbsenceRequests.js";
 import { useAuth } from "../../context/AuthContext.jsx";
-import {
-  getHodAbsences,
-  getHodAlerts,
-  getHodDashboard,
-  getHodWorkload,
-} from "../../services/hodService.js";
-import {
-  approveSubstitutionRequest,
-  getSubstitutionRequests,
-  rejectSubstitutionRequest,
-} from "../../services/requestService.js";
-import { extractList, firstDateValue, formatTimeRange, metricValue } from "../../utils/dataHelpers.js";
+import { firstDateValue, formatTimeRange, metricValue, toLocalDateKey } from "../../utils/dataHelpers.js";
+import { DEMO_FACULTY, TIMETABLE_DEMO_CLASSES } from "../../constants/timetableDemoData.js";
 
 export default function HodDashboardPage() {
   const navigate = useNavigate();
-  const { selectedDepartment } = useAuth();
-  const today = new Date().toISOString().slice(0, 10);
+  const { user, selectedDepartment } = useAuth();
+  const { requests: absenceRequests } = useAbsenceRequests();
+  const today = toLocalDateKey();
 
   const [date, setDate] = useState(today);
-  const [dashboard, setDashboard] = useState(null);
-  const [absences, setAbsences] = useState([]);
+  const departmentId = selectedDepartment?.id
+    ?? selectedDepartment?.department_id
+    ?? user?.departmentId
+    ?? user?.department_id
+    ?? "";
+  const departmentName = selectedDepartment?.name
+    ?? selectedDepartment?.department_name
+    ?? user?.department_name
+    ?? user?.department
+    ?? "";
+  const absences = useMemo(
+    () => absenceRequests
+      .filter((request) => request.departmentId === departmentId && request.date === date)
+      .map((request) => ({
+        ...request,
+        faculty_name: DEMO_FACULTY.find((faculty) => faculty.id === request.facultyId)?.name,
+        affected_count: request.affectedClasses.length,
+      })),
+    [absenceRequests, date, departmentId],
+  );
+  const dashboard = useMemo(() => {
+    const departmentAbsences = absenceRequests.filter((request) => request.departmentId === departmentId);
+    const pendingAbsences = departmentAbsences.filter(
+      (request) => request.status === "Pending" || request.status === "Under Review",
+    ).length;
+
+    return {
+      total_faculty: DEMO_FACULTY.filter(
+        (faculty) => faculty.departmentId === departmentId && faculty.role.toLowerCase() === "faculty",
+      ).length,
+      today_absences: absences.length,
+      pending_approvals: pendingAbsences,
+      declined_requests: departmentAbsences.filter((request) => request.status === "Rejected").length,
+      pending_compensation_hours: 0,
+    };
+  }, [absences.length, absenceRequests, departmentId]);
   const [requests, setRequests] = useState([]);
-  const [workload, setWorkload] = useState([]);
-  const [alerts, setAlerts] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const workload = useMemo(
+    () => DEMO_FACULTY
+      .filter((faculty) => faculty.departmentId === departmentId && faculty.role.toLowerCase() === "faculty")
+      .map((faculty) => ({
+        id: faculty.id,
+        faculty_name: faculty.name,
+        assigned_hours: TIMETABLE_DEMO_CLASSES.filter((entry) => entry.facultyId === faculty.id).length,
+        missed_hours: 0,
+        pending_compensation_hours: 0,
+        compensated_hours: 0,
+      })),
+    [departmentId],
+  );
+  const alerts = [];
   const [feedback, setFeedback] = useState(null);
 
   const [modalState, setModalState] = useState({ open: false, mode: null, request: null });
-  const [submitting, setSubmitting] = useState(false);
-  const [modalError, setModalError] = useState("");
+  const submitting = false;
+  const modalError = "";
 
-  const deptId = selectedDepartment?.id ?? selectedDepartment?.department_id ?? "";
-
-  const loadData = useCallback(async () => {
-    setLoading(true);
-    setError("");
-    const params = { date, department_id: deptId || undefined };
-    const results = await Promise.allSettled([
-      getHodDashboard(params),
-      getHodAbsences(params),
-      getSubstitutionRequests(params),
-      getHodWorkload(params),
-      getHodAlerts(params),
-    ]);
-
-    const [dashRes, absRes, reqRes, workRes, alertRes] = results;
-    const failures = results.filter((item) => item.status === "rejected");
-
-    if (failures.length === results.length) {
-      setError(failures[0].reason?.message || "HOD dashboard data could not be loaded.");
-    } else if (failures.length) {
-      setError("Some department sections could not be loaded. Available backend data is shown below.");
-    }
-
-    if (dashRes.status === "fulfilled") setDashboard(dashRes.value);
-    if (absRes.status === "fulfilled") setAbsences(extractList(absRes.value, ["absences", "items", "data"]));
-    if (reqRes.status === "fulfilled") setRequests(extractList(reqRes.value, ["requests", "items", "data"]));
-    if (workRes.status === "fulfilled") setWorkload(extractList(workRes.value, ["workload", "faculty", "items", "data"]));
-    if (alertRes.status === "fulfilled") setAlerts(extractList(alertRes.value, ["alerts", "items", "data"]));
-
-    setLoading(false);
-  }, [date, deptId]);
-
-  useEffect(() => {
-    loadData();
-  }, [loadData]);
-
-  async function handleConfirmDecision(reason) {
+  function handleConfirmDecision(reason) {
     const { mode, request } = modalState;
     if (!request || submitting) return;
     const requestId = request.id ?? request.request_id;
-    setSubmitting(true);
-    setModalError("");
-    try {
-      if (mode === "approve") {
-        await approveSubstitutionRequest(requestId);
-        setFeedback({
-          variant: "success",
-          title: "Substitution approved",
-          message: "Date-specific timetable override has been approved.",
-        });
-      } else {
-        await rejectSubstitutionRequest(requestId, { reason });
-        setFeedback({
-          variant: "info",
-          title: "Substitution rejected",
-          message: "The request was rejected; you can choose another eligible substitute.",
-        });
-      }
-      setModalState({ open: false, mode: null, request: null });
-      await loadData();
-    } catch (err) {
-      setModalError(err.message || "Unable to complete approval decision.");
-    } finally {
-      setSubmitting(false);
-    }
+    setRequests((previous) =>
+      previous.map((item) =>
+        (item.id ?? item.request_id) === requestId
+          ? {
+              ...item,
+              status: mode === "approve" ? "approved" : "declined",
+              ...(mode === "reject" ? { decline_reason: reason } : {}),
+            }
+          : item,
+      ),
+    );
+    setFeedback({
+      variant: mode === "approve" ? "success" : "info",
+      title: mode === "approve" ? "Substitution approved" : "Substitution rejected",
+      message: "This decision is shown in this frontend preview only.",
+    });
+    setModalState({ open: false, mode: null, request: null });
   }
 
   const cards = [
@@ -132,7 +121,7 @@ export default function HodDashboardPage() {
       value: metricValue(dashboard, ["today_absences", "absence_count"]),
       icon: CalendarDays,
       tone: "amber",
-      onClick: () => navigate("/suggestions"),
+      onClick: () => navigate("/hod/absence"),
     },
     {
       label: "Pending Approvals",
@@ -157,38 +146,20 @@ export default function HodDashboardPage() {
       onClick: () => navigate("/reports"),
     },
   ];
+  const dashboardDescription = [
+    user?.name ? `Welcome, ${user.name}.` : null,
+    `Department timetable, faculty absences, and request reviews${departmentName ? ` for ${departmentName}` : ""}`,
+  ].filter(Boolean).join(" ");
 
   return (
     <div className="min-h-full bg-slate-50">
       <div className="mx-auto w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
         <PageHeader
           title="HOD Dashboard"
-          description={
-            selectedDepartment?.name ?? selectedDepartment?.department_name
-              ? `Department timetable, substitute recommendations, and approvals for ${selectedDepartment.name ?? selectedDepartment.department_name}`
-              : "Department-level timetable, faculty absences, substitute recommendations, and request approvals"
-          }
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => navigate("/suggestions")}
-                className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-indigo-700"
-              >
-                <Sparkles size={16} aria-hidden="true" /> Substitute Suggestions
-              </button>
-              <button
-                type="button"
-                onClick={loadData}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-              >
-                <RefreshCw size={16} aria-hidden="true" /> Refresh
-              </button>
-            </div>
-          }
+          description={dashboardDescription}
         />
 
-        <div className="mb-6 flex flex-wrap items-end justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+        <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
           <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
             Date
             <input
@@ -198,26 +169,13 @@ export default function HodDashboardPage() {
               className="mt-1 block rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal normal-case text-slate-800"
             />
           </label>
-          <button
-            type="button"
-            onClick={() => navigate("/department/select")}
-            className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50"
-          >
-            Switch authorised department
-          </button>
         </div>
 
-        {error && (
-          <AlertBanner variant="warning" title="Data availability" message={error} onRetry={loadData} className="mb-6" />
-        )}
         {feedback && (
           <AlertBanner variant={feedback.variant} title={feedback.title} message={feedback.message} className="mb-6" />
         )}
 
-        {loading ? (
-          <LoadingState label="Loading department overview..." />
-        ) : (
-          <>
+        <>
             <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5" aria-label="Department overview">
               {cards.map((card) => (
                 <MetricCard key={card.label} {...card} />
@@ -233,10 +191,10 @@ export default function HodDashboardPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => navigate("/suggestions")}
+                    onClick={() => navigate("/hod/absence-request")}
                     className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"
                   >
-                    All suggestions <ChevronRight size={14} aria-hidden="true" />
+                    New absence request <ChevronRight size={14} aria-hidden="true" />
                   </button>
                 </div>
                 {absences.length ? (
@@ -263,12 +221,10 @@ export default function HodDashboardPage() {
                           </div>
                           <button
                             type="button"
-                            onClick={() =>
-                              navigate(`/suggestions?absence_id=${encodeURIComponent(absId)}&date=${encodeURIComponent(absDate)}`)
-                            }
+                            onClick={() => navigate("/hod/absence")}
                             className="shrink-0 rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                           >
-                            Review Suggestions
+                            Review Request
                           </button>
                         </div>
                       );
@@ -334,7 +290,6 @@ export default function HodDashboardPage() {
                                   type="button"
                                   disabled={submitting}
                                   onClick={() => {
-                                    setModalError("");
                                     setModalState({ open: true, mode: "approve", request });
                                   }}
                                   className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
@@ -345,7 +300,6 @@ export default function HodDashboardPage() {
                                   type="button"
                                   disabled={submitting}
                                   onClick={() => {
-                                    setModalError("");
                                     setModalState({ open: true, mode: "reject", request });
                                   }}
                                   className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
@@ -357,10 +311,10 @@ export default function HodDashboardPage() {
                             {isDeclined && (
                               <button
                                 type="button"
-                                onClick={() => navigate(`/suggestions?date=${encodeURIComponent(request.scheduled_date ?? date)}`)}
+                                onClick={() => navigate("/hod/substitutions")}
                                 className="rounded-lg border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                               >
-                                Select Alternative
+                                Review Substitution
                               </button>
                             )}
                           </div>
@@ -461,7 +415,6 @@ export default function HodDashboardPage() {
               </div>
             </section>
           </>
-        )}
       </div>
 
       <ConfirmModal

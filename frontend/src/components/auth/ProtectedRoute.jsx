@@ -16,6 +16,6 @@ export default function ProtectedRoute({ roles, children }) {
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (roles?.length && !roles.includes(user?.role)) return <Navigate to="/unauthorized" replace />;
 
-  // This is a client-side UX guard only. The backend must enforce permissions.
+  // This client-side route guard is for the frontend demonstration only.
   return children ?? <Outlet />;
 }

@@ -11,6 +11,7 @@ export default function ProfilePage() {
   const [warning, setWarning] = useState("");
 
   useEffect(() => {
+    if (user?.role === "hod") return undefined;
     let active = true;
     apiRequest("/auth/me")
       .then((data) => {

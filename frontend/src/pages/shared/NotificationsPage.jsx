@@ -36,6 +36,7 @@ function resolveNotificationTarget(item, role) {
 export default function NotificationsPage() {
   const { user } = useAuth();
   const navigate = useNavigate();
+  const isHod = user?.role === "hod";
   const [filter, setFilter] = useState("all");
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -46,6 +47,11 @@ export default function NotificationsPage() {
   const loadNotifications = useCallback(async () => {
     setLoading(true);
     setError("");
+    if (isHod) {
+      setNotifications([]);
+      setLoading(false);
+      return;
+    }
     try {
       const data = await getNotifications();
       setNotifications(extractList(data, ["notifications", "items", "data"]));
@@ -55,7 +61,7 @@ export default function NotificationsPage() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [isHod]);
 
   useEffect(() => {
     loadNotifications();
@@ -149,7 +155,7 @@ export default function NotificationsPage() {
                 aria-selected={filter === tab.id}
                 onClick={() => setFilter(tab.id)}
                 className={`rounded-md px-3 py-1.5 text-xs font-semibold ${
-                  filter === tab.id ? "bg-blue-600 text-white" : "text-slate-600 hover:text-slate-900"
+                  filter === tab.id ? "bg-indigo-700 text-white" : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 {tab.label}
@@ -212,7 +218,7 @@ export default function NotificationsPage() {
         ) : (
           <EmptyState
             title={filter === "unread" ? "No unread notifications" : "No notifications"}
-            description="Notifications returned by the backend will appear here."
+            description={isHod ? "No local demo notifications are available." : "Notifications returned by the service will appear here."}
           />
         )}
       </div>

@@ -2,6 +2,7 @@ import { CalendarDays, Clock3, MapPin, UserRound } from "lucide-react";
 import EmptyState from "../common/EmptyState.jsx";
 import StatusBadge from "../common/StatusBadge.jsx";
 import { formatTimeRange, isApprovedAdjustment } from "../../utils/dataHelpers.js";
+import DetailedTimetableView from "./DetailedTimetableView.jsx";
 
 /**
  * Shared timetable display used across Faculty, Student, and role timetable pages.
@@ -21,7 +22,26 @@ export default function TimetableView({
   emptyDescription = "No scheduled classes were returned for the selected date.",
   title = "Timetable",
   subtitle = "Date-specific adjustments remain separate from the master timetable",
+  scheduleLayout = false,
 }) {
+  if (scheduleLayout) {
+    return (
+      <DetailedTimetableView
+        entries={entries}
+        view={view}
+        onViewChange={onViewChange}
+        date={date}
+        onDateChange={onDateChange}
+        showFaculty={showFaculty}
+        showViewToggle={showViewToggle}
+        emptyTitle={emptyTitle}
+        emptyDescription={emptyDescription}
+        title={title}
+        subtitle={subtitle}
+      />
+    );
+  }
+
   return (
     <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
