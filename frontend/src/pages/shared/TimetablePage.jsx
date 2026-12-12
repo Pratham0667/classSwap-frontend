@@ -6,20 +6,25 @@ import AlertBanner from "../../components/common/AlertBanner.jsx";
 import LoadingState from "../../components/common/LoadingState.jsx";
 import TimetableView from "../../components/timetable/TimetableView.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
-import { getDepartments } from "../../services/deanService.js";
+import { getAuthorizedDepartments } from "../../services/departmentService.js";
 import { getFacultyTimetable } from "../../services/facultyService.js";
 import { getStudentTimetable } from "../../services/studentService.js";
 import { getTimetable } from "../../services/timetableService.js";
 import { extractList, withQuery } from "../../utils/dataHelpers.js";
 
 export default function TimetablePage() {
-  const { user } = useAuth();
+  const { user, selectedDepartment } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const today = new Date().toISOString().slice(0, 10);
 
   const [date, setDate] = useState(searchParams.get("date") || today);
   const [view, setView] = useState("day");
-  const [departmentId, setDepartmentId] = useState("");
+  const [departmentId, setDepartmentId] = useState(
+    selectedDepartment?.id ?? selectedDepartment?.department_id ?? "",
+  );
+  const [semester, setSemester] = useState("");
+  const [section, setSection] = useState("");
+  const [facultyFilter, setFacultyFilter] = useState("");
   const [departments, setDepartments] = useState([]);
   const [entries, setEntries] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -36,8 +41,17 @@ export default function TimetablePage() {
     try {
       if (canFilterDepartment) {
         const [deptRes, ttRes] = await Promise.allSettled([
-          getDepartments(),
-          getTimetable(withQuery("", { department_id: departmentId, date, view })),
+          getAuthorizedDepartments(),
+          getTimetable(
+            withQuery("", {
+              department_id: departmentId,
+              date,
+              view,
+              semester,
+              section,
+              faculty: facultyFilter,
+            }),
+          ),
         ]);
         if (deptRes.status === "fulfilled") {
           setDepartments(extractList(deptRes.value, ["departments", "items", "data"]));
@@ -49,7 +63,12 @@ export default function TimetablePage() {
           setError(ttRes.reason?.message || "Unable to fetch timetable.");
         }
       } else if (isFaculty) {
-        const data = await getFacultyTimetable({ date, view });
+        const data = await getFacultyTimetable({
+          date,
+          view,
+          semester: semester || undefined,
+          section: section || undefined,
+        });
         setEntries(extractList(data, ["entries", "timetable", "classes", "data"]));
       } else if (isStudent) {
         const data = await getStudentTimetable({ date, view });
@@ -64,7 +83,7 @@ export default function TimetablePage() {
     } finally {
       setLoading(false);
     }
-  }, [canFilterDepartment, date, departmentId, isFaculty, isStudent, view]);
+  }, [canFilterDepartment, date, departmentId, facultyFilter, isFaculty, isStudent, section, semester, view]);
 
   useEffect(() => {
     loadTimetable();
@@ -78,19 +97,45 @@ export default function TimetablePage() {
   }
 
   const visibleEntries = useMemo(() => {
-    if (!isStudent) return entries;
-    return entries.filter((entry) => {
-      const status = String(entry?.adjustment_status ?? entry?.status ?? "").toLowerCase();
-      return !["pending", "unapproved", "recommended", "draft"].includes(status) || entry?.is_master;
-    });
-  }, [entries, isStudent]);
+    let list = entries;
+    if (isStudent) {
+      list = list.filter((entry) => {
+        const status = String(entry?.adjustment_status ?? entry?.status ?? "").toLowerCase();
+        return !["pending", "unapproved", "recommended", "draft"].includes(status) || entry?.is_master;
+      });
+    } else {
+      if (semester) {
+        list = list.filter((entry) => String(entry.semester ?? "") === String(semester));
+      }
+      if (section.trim()) {
+        const q = section.trim().toLowerCase();
+        list = list.filter((entry) =>
+          String(entry.section_name ?? entry.section ?? "").toLowerCase().includes(q),
+        );
+      }
+      if (canFilterDepartment && facultyFilter.trim()) {
+        const q = facultyFilter.trim().toLowerCase();
+        list = list.filter((entry) =>
+          String(entry.faculty_name ?? entry.faculty ?? "").toLowerCase().includes(q),
+        );
+      }
+    }
+    return list;
+  }, [entries, isStudent, semester, section, canFilterDepartment, facultyFilter]);
 
-  const title = isFaculty ? "My Personal Timetable" : isStudent ? "My Class Timetable" : "Timetable";
+  const title = isFaculty
+    ? "My Personal Timetable"
+    : isStudent
+      ? "My Class Timetable"
+      : role === "hod"
+        ? "Department Timetable"
+        : "College Timetable";
+
   const description = isFaculty
     ? "Your authorised teaching schedule with approved date-specific adjustments."
     : isStudent
       ? "Read-only timetable for your registered department, semester, year, and section."
-      : "View timetable entries and approved date-specific adjustments.";
+      : "View timetable entries and approved date-specific overrides without altering the master schedule.";
 
   return (
     <div className="min-h-full bg-slate-50">
@@ -109,27 +154,71 @@ export default function TimetablePage() {
           }
         />
 
-        {canFilterDepartment && (
+        {!isStudent && (
           <div className="mb-6 flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm">
+            {canFilterDepartment && (
+              <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Department
+                <select
+                  value={departmentId}
+                  onChange={(event) => setDepartmentId(event.target.value)}
+                  className="mt-1 block min-w-48 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case text-slate-800"
+                >
+                  <option value="">{role === "dean" ? "All Departments" : "Authorised Departments"}</option>
+                  {departments.map((department) => (
+                    <option
+                      key={department.id ?? department.department_id}
+                      value={department.id ?? department.department_id}
+                    >
+                      {department.name ?? department.department_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-              Department
+              Semester
               <select
-                value={departmentId}
-                onChange={(event) => setDepartmentId(event.target.value)}
-                className="mt-1 block min-w-52 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case text-slate-800"
+                value={semester}
+                onChange={(event) => setSemester(event.target.value)}
+                className="mt-1 block w-36 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal normal-case text-slate-800"
               >
-                <option value="">All Departments</option>
-                {departments.map((department) => (
-                  <option key={department.id ?? department.department_id} value={department.id ?? department.department_id}>
-                    {department.name ?? department.department_name}
+                <option value="">All Semesters</option>
+                {[1, 2, 3, 4, 5, 6, 7, 8].map((sem) => (
+                  <option key={sem} value={sem}>
+                    Semester {sem}
                   </option>
                 ))}
               </select>
             </label>
+            <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+              Section
+              <input
+                type="text"
+                value={section}
+                onChange={(event) => setSection(event.target.value)}
+                placeholder="e.g. A"
+                className="mt-1 block w-32 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal normal-case text-slate-800"
+              />
+            </label>
+            {canFilterDepartment && (
+              <label className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                Faculty
+                <input
+                  type="text"
+                  value={facultyFilter}
+                  onChange={(event) => setFacultyFilter(event.target.value)}
+                  placeholder="Filter faculty name"
+                  className="mt-1 block w-44 rounded-lg border border-slate-300 px-3 py-2 text-sm font-normal normal-case text-slate-800"
+                />
+              </label>
+            )}
           </div>
         )}
 
-        {error && <AlertBanner variant="warning" title="Data availability" message={error} className="mb-6" />}
+        {error && (
+          <AlertBanner variant="warning" title="Data availability" message={error} onRetry={loadTimetable} className="mb-6" />
+        )}
 
         {loading ? (
           <LoadingState label="Loading timetable..." />
@@ -153,7 +242,7 @@ export default function TimetablePage() {
                 : ""
             }
             emptyTitle="No timetable entries"
-            emptyDescription="No timetable records match the selected date and view."
+            emptyDescription="No timetable records match the selected filters."
           />
         )}
       </div>

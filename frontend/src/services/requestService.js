@@ -15,3 +15,24 @@ export const declineSubstitutionRequest = (requestId, payload) =>
     method: "POST",
     body: JSON.stringify(payload),
   });
+
+export const approveSubstitutionRequest = (requestId, payload = {}) =>
+  apiRequest(`/substitution-requests/${requestId}/approve`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const rejectSubstitutionRequest = (requestId, payload) =>
+  apiRequest(`/substitution-requests/${requestId}/reject`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+
+export const getSubstituteSuggestions = (params = {}) =>
+  apiRequest(withQuery("/substitutions/suggestions", params));
+
+export const selectSubstituteSuggestion = (suggestionId, payload = {}) =>
+  apiRequest(`/substitutions/suggestions/${suggestionId}/select`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });

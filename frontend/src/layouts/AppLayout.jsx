@@ -1,4 +1,4 @@
-import { NavLink, Outlet } from "react-router-dom";
+import { Link, NavLink, Outlet } from "react-router-dom";
 import {
   AlertTriangle,
   Bell,
@@ -6,6 +6,7 @@ import {
   CalendarCheck2,
   CalendarClock,
   CalendarDays,
+  CheckSquare,
   FileChartColumn,
   FileWarning,
   GraduationCap,
@@ -13,15 +14,19 @@ import {
   LayoutDashboard,
   LogOut,
   Settings,
+  Sparkles,
   UserRound,
   Users,
 } from "lucide-react";
+import NotificationBell from "../components/navigation/NotificationBell.jsx";
 import { useAuth } from "../context/AuthContext.jsx";
 
 const commonLinks = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { to: "/timetable", label: "Timetable", icon: CalendarDays },
-  { to: "/inbox", label: "Requests", icon: Bell },
+  { to: "/inbox", label: "Requests", icon: Inbox },
+  { to: "/requests/status", label: "Request Status", icon: CheckSquare },
+  { to: "/notifications", label: "Notifications", icon: Bell },
   { to: "/profile", label: "Profile", icon: UserRound },
 ];
 
@@ -30,10 +35,24 @@ const deanLinks = [
   { to: "/department/select", label: "Departments", icon: Building2 },
   { to: "/dean", label: "Faculty Overview", icon: Users },
   { to: "/timetable", label: "College Timetable", icon: CalendarDays },
-  { to: "/inbox", label: "Substitution Activity", icon: Bell },
+  { to: "/suggestions", label: "Substitute Suggestions", icon: Sparkles },
+  { to: "/inbox", label: "Substitution Activity", icon: Inbox },
+  { to: "/requests/status", label: "Request Status", icon: CheckSquare },
   { to: "/reports", label: "Reports & Analytics", icon: FileChartColumn },
   { to: "/notifications", label: "Operational Alerts", icon: Bell },
   { to: "/profile", label: "Settings", icon: Settings },
+];
+
+const hodLinks = [
+  { to: "/hod", label: "Dashboard", icon: LayoutDashboard },
+  { to: "/department/select", label: "Departments", icon: Building2 },
+  { to: "/timetable", label: "Department Timetable", icon: CalendarDays },
+  { to: "/suggestions", label: "Substitute Suggestions", icon: Sparkles },
+  { to: "/inbox", label: "Request Inbox", icon: Inbox },
+  { to: "/requests/status", label: "Request Status", icon: CheckSquare },
+  { to: "/reports", label: "Reports & Analytics", icon: FileChartColumn },
+  { to: "/notifications", label: "Notifications", icon: Bell },
+  { to: "/profile", label: "Profile", icon: UserRound },
 ];
 
 const facultyLinks = [
@@ -43,7 +62,9 @@ const facultyLinks = [
   { to: "/absence/emergency", label: "Emergency Absence", icon: AlertTriangle },
   { to: "/faculty/affected-classes", label: "Affected Classes", icon: CalendarClock },
   { to: "/inbox", label: "Substitution Requests", icon: Inbox },
+  { to: "/requests/status", label: "Request Status", icon: CheckSquare },
   { to: "/faculty/compensation", label: "Compensation", icon: GraduationCap },
+  { to: "/reports", label: "My Reports", icon: FileChartColumn },
   { to: "/notifications", label: "Notifications", icon: Bell },
   { to: "/profile", label: "Profile", icon: UserRound },
 ];
@@ -52,20 +73,24 @@ const studentLinks = [
   { to: "/student", label: "Dashboard", icon: LayoutDashboard },
   { to: "/timetable", label: "My Timetable", icon: CalendarDays },
   { to: "/student/changes", label: "Timetable Changes", icon: CalendarCheck2 },
+  { to: "/requests/status", label: "Update Status", icon: CheckSquare },
   { to: "/notifications", label: "Notifications", icon: Bell },
   { to: "/profile", label: "Profile", icon: UserRound },
 ];
 
 function getLinksForRole(role) {
   if (role === "dean") return deanLinks;
+  if (role === "hod") return hodLinks;
   if (role === "faculty") return facultyLinks;
   if (role === "student") return studentLinks;
   return commonLinks;
 }
 
 export default function AppLayout() {
-  const { user, logout } = useAuth();
+  const { user, selectedDepartment, logout } = useAuth();
   const links = getLinksForRole(user?.role);
+  const activeDepartmentName =
+    selectedDepartment?.name ?? selectedDepartment?.department_name ?? user?.department_name ?? user?.department;
 
   return (
     <div className="min-h-screen bg-slate-50 md:flex">
@@ -89,12 +114,25 @@ export default function AppLayout() {
         </nav>
       </aside>
       <div className="min-w-0 flex-1">
-        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
-          <span className="font-medium text-slate-700">ClassSwap Portal</span>
-          <div className="flex items-center gap-3 text-sm text-slate-600">
-            <span>{user?.name ?? "Signed-in user"}</span>
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className="font-medium text-slate-700">ClassSwap Portal</span>
+            {activeDepartmentName && (
+              <Link
+                to="/department/select"
+                className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                title="Active department context"
+              >
+                <Building2 size={12} className="text-indigo-600" aria-hidden="true" />
+                {activeDepartmentName}
+              </Link>
+            )}
+          </div>
+          <div className="flex items-center gap-2 text-sm text-slate-600 sm:gap-3">
+            <NotificationBell />
+            <span className="hidden sm:inline">{user?.name ?? "Signed-in user"}</span>
             {user?.role && (
-              <span className="hidden rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-indigo-700 sm:inline-block">
+              <span className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs font-semibold capitalize text-indigo-700">
                 {user.role}
               </span>
             )}

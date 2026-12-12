@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { RefreshCw, Search } from "lucide-react";
 import PageHeader from "../../components/layout/PageHeader.jsx";
 import AlertBanner from "../../components/common/AlertBanner.jsx";
@@ -10,23 +10,42 @@ import StatusBadge from "../../components/common/StatusBadge.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import {
   acceptSubstitutionRequest,
+  approveSubstitutionRequest,
   declineSubstitutionRequest,
   getSubstitutionRequests,
+  rejectSubstitutionRequest,
 } from "../../services/requestService.js";
 import { extractList, formatTimeRange } from "../../utils/dataHelpers.js";
 
-const TABS = [
+const FACULTY_TABS = [
   { id: "pending", label: "Pending Requests" },
   { id: "accepted", label: "Accepted Requests" },
   { id: "declined", label: "Declined Requests" },
 ];
 
+const HOD_TABS = [
+  { id: "accepted", label: "Awaiting Approval" },
+  { id: "pending", label: "Pending Faculty" },
+  { id: "declined", label: "Declined" },
+  { id: "approved", label: "Approved" },
+  { id: "rejected", label: "Rejected" },
+  { id: "all", label: "All" },
+];
+
 export default function InboxPage() {
-  const { user } = useAuth();
+  const navigate = useNavigate();
+  const { user, selectedDepartment } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
+
+  const role = user?.role;
+  const isFaculty = role === "faculty";
+  const isHod = role === "hod";
+  const tabs = isFaculty ? FACULTY_TABS : isHod ? HOD_TABS : [];
+
   const initialTab = searchParams.get("status");
+  const defaultTab = isFaculty ? "pending" : isHod ? "accepted" : "all";
   const [activeTab, setActiveTab] = useState(
-    TABS.some((tab) => tab.id === initialTab) ? initialTab : "pending",
+    tabs.some((tab) => tab.id === initialTab) ? initialTab : defaultTab,
   );
   const [searchQuery, setSearchQuery] = useState("");
   const [dateFilter, setDateFilter] = useState("");
@@ -39,15 +58,16 @@ export default function InboxPage() {
   const [submittingId, setSubmittingId] = useState(null);
   const [modalError, setModalError] = useState("");
 
-  const isFaculty = user?.role === "faculty";
+  const deptId = selectedDepartment?.id ?? selectedDepartment?.department_id ?? "";
 
   const loadRequests = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const data = await getSubstitutionRequests({
-        status: isFaculty ? activeTab : undefined,
+        status: activeTab !== "all" ? activeTab : undefined,
         date: dateFilter || undefined,
+        department_id: isHod && deptId ? deptId : undefined,
       });
       setRequests(extractList(data, ["requests", "items", "data"]));
     } catch (err) {
@@ -56,7 +76,7 @@ export default function InboxPage() {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, dateFilter, isFaculty]);
+  }, [activeTab, dateFilter, deptId, isHod]);
 
   useEffect(() => {
     loadRequests();
@@ -73,8 +93,11 @@ export default function InboxPage() {
     const q = searchQuery.trim().toLowerCase();
     return requests.filter((item) => {
       const status = String(item.status ?? "pending").toLowerCase();
-      if (isFaculty && status !== activeTab && !(activeTab === "declined" && status === "rejected")) {
-        return false;
+      if (tabs.length && activeTab !== "all") {
+        const matchesTab =
+          status === activeTab ||
+          (activeTab === "accepted" && status === "awaiting_approval");
+        if (!matchesTab) return false;
       }
       if (dateFilter) {
         const scheduledDate = item.scheduled_date ?? item.date ?? "";
@@ -89,6 +112,7 @@ export default function InboxPage() {
         item.classroom,
         item.room,
         item.original_faculty,
+        item.candidate_faculty,
         item.faculty_name,
         item.instructions,
       ]
@@ -97,7 +121,7 @@ export default function InboxPage() {
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [requests, searchQuery, dateFilter, isFaculty, activeTab]);
+  }, [requests, searchQuery, dateFilter, tabs.length, activeTab]);
 
   async function handleConfirmAction(reason) {
     const { mode, request } = modalState;
@@ -111,20 +135,34 @@ export default function InboxPage() {
         setFeedback({
           variant: "success",
           title: "Request accepted",
-          message: `Confirmed acceptance for ${request.subject_name ?? request.subject ?? "substitution"}.`,
+          message: "Your acceptance has been recorded and awaits HOD approval.",
         });
-      } else {
+      } else if (mode === "decline") {
         await declineSubstitutionRequest(requestId, { reason });
         setFeedback({
           variant: "info",
           title: "Request declined",
           message: "Decline reason submitted for HOD review.",
         });
+      } else if (mode === "approve") {
+        await approveSubstitutionRequest(requestId);
+        setFeedback({
+          variant: "success",
+          title: "Request approved",
+          message: "Timetable adjustment has been approved.",
+        });
+      } else if (mode === "reject") {
+        await rejectSubstitutionRequest(requestId, { reason });
+        setFeedback({
+          variant: "info",
+          title: "Request rejected",
+          message: "Rejection recorded. You may select another eligible substitute.",
+        });
       }
       setModalState({ open: false, mode: null, request: null });
       await loadRequests();
     } catch (err) {
-      setModalError(err.message || "Could not process request response.");
+      setModalError(err.message || "Could not process request action.");
     } finally {
       setSubmittingId(null);
     }
@@ -134,30 +172,41 @@ export default function InboxPage() {
     <div className="min-h-full bg-slate-50">
       <div className="mx-auto w-full max-w-[1500px] p-4 sm:p-6 lg:p-8">
         <PageHeader
-          title={isFaculty ? "Substitution Requests" : "Substitution Activity & Requests"}
+          title={isFaculty ? "Substitution Requests" : isHod ? "HOD Request Inbox" : "Substitution Activity"}
           description={
             isFaculty
-              ? "Manage incoming substitution requests across pending, accepted, and declined tabs."
-              : "Review substitution requests relevant to your role."
+              ? "Accept or decline incoming substitution requests. Accepted requests still require HOD approval."
+              : isHod
+                ? "Review faculty responses, declined reasons, and approve or reject substitution requests."
+                : "Monitor substitution requests and workflow status across the college."
           }
           action={
-            <button
-              type="button"
-              onClick={loadRequests}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
-            >
-              <RefreshCw size={16} aria-hidden="true" /> Refresh
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => navigate("/requests/status")}
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+              >
+                Status Tracker
+              </button>
+              <button
+                type="button"
+                onClick={loadRequests}
+                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-700 shadow-sm hover:bg-slate-50"
+              >
+                <RefreshCw size={16} aria-hidden="true" /> Refresh
+              </button>
+            </div>
           }
         />
 
-        {isFaculty && (
+        {tabs.length > 0 && (
           <div
             className="mb-4 flex flex-wrap gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-sm"
             role="tablist"
-            aria-label="Substitution request status"
+            aria-label="Request status tabs"
           >
-            {TABS.map((tab) => {
+            {tabs.map((tab) => {
               const selected = activeTab === tab.id;
               return (
                 <button
@@ -217,15 +266,11 @@ export default function InboxPage() {
         </div>
 
         {feedback && (
-          <AlertBanner
-            variant={feedback.variant}
-            title={feedback.title}
-            message={feedback.message}
-            className="mb-6"
-          />
+          <AlertBanner variant={feedback.variant} title={feedback.title} message={feedback.message} className="mb-6" />
         )}
-
-        {error && <AlertBanner variant="warning" title="Data availability" message={error} className="mb-6" />}
+        {error && (
+          <AlertBanner variant="warning" title="Data availability" message={error} onRetry={loadRequests} className="mb-6" />
+        )}
 
         {loading ? (
           <LoadingState label="Loading substitution requests..." />
@@ -234,7 +279,9 @@ export default function InboxPage() {
             {filteredRequests.map((request, index) => {
               const reqId = request.id ?? request.request_id ?? index;
               const status = String(request.status ?? "pending").toLowerCase();
-              const canRespond = isFaculty && status === "pending";
+              const facultyCanRespond = isFaculty && status === "pending";
+              const hodCanApprove = isHod && (status === "accepted" || status === "awaiting_approval");
+              const hodCanReassign = isHod && status === "declined";
               const busy = submittingId === reqId;
 
               return (
@@ -248,7 +295,10 @@ export default function InboxPage() {
                         <h2 className="text-base font-semibold text-slate-900">
                           {request.subject_name ?? request.subject ?? "Substitution Request"}
                         </h2>
-                        <StatusBadge status={status} />
+                        <StatusBadge
+                          status={status}
+                          label={status === "accepted" ? "Accepted (Awaiting Approval)" : undefined}
+                        />
                       </div>
                       <dl className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm text-slate-600 sm:grid-cols-2 lg:grid-cols-3">
                         <div>
@@ -281,11 +331,12 @@ export default function InboxPage() {
                             {request.classroom ?? request.room ?? "—"}
                           </dd>
                         </div>
-                        {(request.original_faculty || request.faculty_name) && (
+                        {(request.original_faculty || request.candidate_faculty || request.faculty_name) && (
                           <div>
-                            <dt className="inline text-slate-400">Original Faculty: </dt>
+                            <dt className="inline text-slate-400">Faculty: </dt>
                             <dd className="inline font-medium text-slate-800">
-                              {request.original_faculty ?? request.faculty_name}
+                              {request.original_faculty ?? request.faculty_name ?? "—"}
+                              {request.candidate_faculty ? ` → ${request.candidate_faculty}` : ""}
                             </dd>
                           </div>
                         )}
@@ -302,32 +353,83 @@ export default function InboxPage() {
                       )}
                     </div>
 
-                    {canRespond && (
-                      <div className="flex shrink-0 flex-wrap gap-2">
+                    <div className="flex shrink-0 flex-wrap gap-2">
+                      {facultyCanRespond && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={Boolean(submittingId)}
+                            onClick={() => {
+                              setModalError("");
+                              setModalState({ open: true, mode: "accept", request });
+                            }}
+                            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                          >
+                            {busy ? "Processing..." : "Accept Request"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(submittingId)}
+                            onClick={() => {
+                              setModalError("");
+                              setModalState({ open: true, mode: "decline", request });
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Decline Request
+                          </button>
+                        </>
+                      )}
+
+                      {hodCanApprove && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={Boolean(submittingId)}
+                            onClick={() => {
+                              setModalError("");
+                              setModalState({ open: true, mode: "approve", request });
+                            }}
+                            className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                          >
+                            {busy ? "Processing..." : "Approve Request"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={Boolean(submittingId)}
+                            onClick={() => {
+                              setModalError("");
+                              setModalState({ open: true, mode: "reject", request });
+                            }}
+                            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                          >
+                            Reject Request
+                          </button>
+                        </>
+                      )}
+
+                      {hodCanReassign && (
                         <button
                           type="button"
-                          disabled={Boolean(submittingId)}
-                          onClick={() => {
-                            setModalError("");
-                            setModalState({ open: true, mode: "accept", request });
-                          }}
-                          className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50"
+                          onClick={() =>
+                            navigate(
+                              `/suggestions?date=${encodeURIComponent(request.scheduled_date ?? request.date ?? "")}`,
+                            )
+                          }
+                          className="rounded-lg border border-indigo-200 bg-indigo-50 px-4 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100"
                         >
-                          {busy ? "Processing..." : "Accept Request"}
+                          Select Alternative
                         </button>
-                        <button
-                          type="button"
-                          disabled={Boolean(submittingId)}
-                          onClick={() => {
-                            setModalError("");
-                            setModalState({ open: true, mode: "decline", request });
-                          }}
-                          className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:opacity-50"
-                        >
-                          Decline Request
-                        </button>
-                      </div>
-                    )}
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/requests/status?request_id=${encodeURIComponent(reqId)}`)}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                      >
+                        Track Status
+                      </button>
+                    </div>
                   </div>
                 </article>
               );
@@ -335,15 +437,23 @@ export default function InboxPage() {
           </div>
         ) : (
           <EmptyState
-            title={`No ${isFaculty ? activeTab : ""} substitution requests`}
-            description="No substitution requests match your current filter criteria."
+            title="No matching substitution requests"
+            description="No substitution requests match the selected tab and filters."
           />
         )}
       </div>
 
       <ConfirmModal
         open={modalState.open}
-        title={modalState.mode === "accept" ? "Accept substitution request?" : "Decline substitution request"}
+        title={
+          modalState.mode === "accept"
+            ? "Accept substitution request?"
+            : modalState.mode === "decline"
+              ? "Decline substitution request"
+              : modalState.mode === "approve"
+                ? "Approve substitution adjustment?"
+                : "Reject substitution request"
+        }
         description={
           modalState.request
             ? `${modalState.request.subject_name ?? modalState.request.subject ?? "Class"} · ${
@@ -351,11 +461,19 @@ export default function InboxPage() {
               } · Period ${modalState.request.period ?? modalState.request.period_number ?? "—"}`
             : ""
         }
-        confirmLabel={modalState.mode === "accept" ? "Confirm Accept" : "Submit Decline"}
-        confirmVariant={modalState.mode === "decline" ? "danger" : "primary"}
-        requireReason={modalState.mode === "decline"}
-        reasonLabel="Reason for declining (sent to HOD)"
-        reasonPlaceholder="Explain why you cannot take this substitution..."
+        confirmLabel={
+          modalState.mode === "accept"
+            ? "Confirm Accept"
+            : modalState.mode === "decline"
+              ? "Submit Decline"
+              : modalState.mode === "approve"
+                ? "Confirm Approval"
+                : "Submit Rejection"
+        }
+        confirmVariant={modalState.mode === "decline" || modalState.mode === "reject" ? "danger" : "primary"}
+        requireReason={modalState.mode === "decline" || modalState.mode === "reject"}
+        reasonLabel={modalState.mode === "decline" ? "Reason for declining (sent to HOD)" : "Rejection reason"}
+        reasonPlaceholder="Provide a brief explanation..."
         submitting={Boolean(submittingId)}
         error={modalError}
         onConfirm={handleConfirmAction}
